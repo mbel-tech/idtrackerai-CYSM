@@ -35,6 +35,7 @@ contours_dir = '/path/to/contours/my_session'        # FILL IN
 
 score_threshold = 0.5     # the confidence the model was validated at
 # imgsz = 1280            # unset: the size the model was trained at
+# half = true             # unset: full precision. true: FP16, faster on a CUDA GPU
 # max_instances = 0       # unset: follows number_of_animals. 0 keeps every detection.
 # classes = [0]           # unset: every class the model has
 # on_overlap = 'merge'    # touching animals become one blob for crossing detection

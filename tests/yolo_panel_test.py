@@ -364,7 +364,7 @@ def test_the_export_runs_yolo_with_the_panels_settings(export_thread):
 
     assert built == [
         dict(weights=tmp_path / "best.pt", device="cpu", score_threshold=0.4,
-             max_instances=9, imgsz=1280, classes=None)
+             max_instances=9, imgsz=1280, half=False, classes=None)
     ]  # fmt: skip
     name, args = exported[0]
     assert name == "a.mp4"
@@ -437,3 +437,43 @@ def test_a_folder_that_does_not_fit_is_explained(panel, video, tmp_path):
 
     assert "pen5_<frame>.txt" in problem
     assert ready == []
+
+
+# ------------------------------------------------------------ half precision
+
+
+def test_half_precision_is_saved_and_exported_once_ticked(panel, tmp_path):
+    panel._set_weights(tmp_path / "best.pt")
+    assert "half" not in panel.model_spec()
+    assert "--half" not in panel.export_command.toPlainText()
+
+    panel.half.setChecked(True)
+    assert panel.model_spec()["half"] is True
+    assert "--half" in panel.export_command.toPlainText()
+
+    panel.half.setChecked(False)
+    assert "half" not in panel.model_spec()
+    assert "--half" not in panel.export_command.toPlainText()
+
+
+def test_half_precision_comes_back_from_the_toml(panel):
+    panel.set_model_spec({"backend": "yolo", "weights": "/drive/best.pt", "half": True})
+    assert panel.half.isChecked()
+    assert panel.model_spec()["half"] is True
+    panel.set_model_spec({"backend": "yolo", "weights": "/drive/best.pt"})
+    assert not panel.half.isChecked()
+
+
+def test_half_precision_has_a_tooltip(panel):
+    tips = toml.load(TOOLTIPS)
+    panel.setToolTips(tips)
+    assert "FP16" in tips["yolo_half"] and panel.half.toolTip()
+
+
+def test_the_export_runs_at_half_precision_when_ticked(export_thread):
+    thread, exported, built, tmp_path, _ = export_thread
+    out = tmp_path / "contours"
+    out.mkdir()
+    start(thread, tmp_path, make_clips(tmp_path, ["a.mp4"]), out, half=True)
+    assert built[0]["half"] is True
+    assert exported[0][1].half is True

@@ -73,6 +73,24 @@ def resolve_device(requested: str) -> str:
     return requested
 
 
+def half_precision_option() -> dict:
+    """The predict() argument that asks ultralytics for half precision.
+
+    It was ``half=True`` until ultralytics replaced it with ``quantize=16``;
+    the old spelling still works there but warns on every frame. Which one
+    this ultralytics has is read from its own defaults rather than from a
+    version number.
+    """
+    try:
+        from ultralytics.cfg import DEFAULT_CFG_DICT  # noqa: PLC0415
+
+        if "quantize" in DEFAULT_CFG_DICT:
+            return {"quantize": 16}
+    except Exception:  # noqa: BLE001 - an ultralytics without it takes half
+        pass
+    return {"half": True}
+
+
 class YoloPredictor:
     """Segments one frame at a time with a trained YOLO ``-seg`` model.
 
@@ -83,6 +101,10 @@ class YoloPredictor:
     None, ultralytics uses the size the model was trained at, which is nearly
     always what you want; set it to trade accuracy on small animals for speed.
     ``max_instances`` at 0 keeps everything the model reports.
+
+    ``half`` runs the network at half precision (FP16): faster and lighter on
+    a CUDA GPU, with outlines that can differ by a pixel from full precision.
+    A CPU has no fast FP16, so there it is left off, and said so.
 
     Security: the weights are unpickled by torch, which can run arbitrary
     code. Only load weights you trained or trust.
@@ -96,6 +118,7 @@ class YoloPredictor:
         max_instances: int = 0,
         imgsz: int | None = None,
         classes: list[int] | None = None,
+        half: bool = False,
     ):
         weights = Path(weights)
         if not weights.is_file():
@@ -117,6 +140,11 @@ class YoloPredictor:
         self.max_instances = int(max_instances or 0)
         self.imgsz = int(imgsz) if imgsz else None
         self.classes = list(classes) if classes else None
+        self.half = bool(half)
+        if self.half and self.device == "cpu":
+            print("Half precision needs a GPU; running at full precision.")
+            self.half = False
+        self._half_option = half_precision_option() if self.half else {}
 
         print(f"Model: YOLO, {weights.name}, on {self.device}")
         self._model = YOLO(str(weights))
@@ -147,6 +175,7 @@ class YoloPredictor:
             options["imgsz"] = self.imgsz
         if self.classes:
             options["classes"] = self.classes
+        options.update(self._half_option)
 
         # ultralytics takes an OpenCV frame as it is: for arrays it assumes
         # BGR. Converting to RGB first, as SAM 3 needs, would swap the

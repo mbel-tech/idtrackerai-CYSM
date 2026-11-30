@@ -56,6 +56,7 @@ DEFAULTS: dict[str, Any] = {
     "classes": None,
     "min_size": None,
     "imgsz": None,
+    "half": None,
     "prompt": None,
     "score_threshold": 0.7,
     "max_instances": None,
@@ -179,6 +180,16 @@ def normalize_model(spec: dict | None) -> dict | None:
         raise SegmentationModelError(
             'segmentation_model.imgsz only applies to backend = "yolo"'
         )
+    if out["half"] is not None:
+        if out["backend"] != "yolo":
+            raise SegmentationModelError(
+                'segmentation_model.half only applies to backend = "yolo"'
+            )
+        if not isinstance(out["half"], bool):
+            raise SegmentationModelError(
+                "segmentation_model.half must be true or false, got"
+                f" {out['half']!r}"
+            )
     if out["backend"] == "yolo":
         if out["prompt"]:
             raise SegmentationModelError(
@@ -453,6 +464,15 @@ def mismatches(
         problems.append(
             f"imgsz is {int(attrs['imgsz'])}, the table says {spec['imgsz']}"
         )
+    if spec["backend"] == "yolo":
+        # Unset is full precision, and so is a file from before the key
+        # existed, so the two are compared as they ran, not as they were typed.
+        recorded_half = bool(int(attrs.get("half", 0)))
+        if recorded_half != bool(spec.get("half")):
+            problems.append(
+                f"half is {str(recorded_half).lower()}, the table says"
+                f" {str(bool(spec.get('half'))).lower()}"
+            )
     if (
         spec["backend"] == "sam3"
         and "prompt" in attrs

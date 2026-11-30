@@ -517,6 +517,7 @@ class YoloExportThread(Sam3ExportThread):
         max_instances: int,
         enhancement: dict,
         imgsz: int | None = None,
+        half: bool = False,
         classes: list[int] | None = None,
         on_overlap: str = "merge",
         overwrite: bool = False,
@@ -536,6 +537,7 @@ class YoloExportThread(Sam3ExportThread):
             tracking_intervals=tracking_intervals,
         )
         self.imgsz = imgsz or None
+        self.half = bool(half)
         self.classes = classes or None
 
     def _load_predictor(self, inference_mod):
@@ -550,6 +552,7 @@ class YoloExportThread(Sam3ExportThread):
                 score_threshold=self.score_threshold,
                 max_instances=self.max_instances,
                 imgsz=self.imgsz,
+                half=self.half,
                 classes=self.classes,
             )
         except (FileNotFoundError, yolo_predictor.YoloWeightsError) as exc:
@@ -564,5 +567,6 @@ class YoloExportThread(Sam3ExportThread):
             "backend": "yolo",
             "prompt": None,
             "imgsz": self.imgsz,
+            "half": self.half,
             "classes": self.classes,
         }

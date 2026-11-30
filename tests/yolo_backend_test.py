@@ -475,3 +475,100 @@ def test_the_backend_loads_by_path_as_it_does_in_the_bundle(tmp_path, fake_ultra
     spec.loader.exec_module(module)
     predictor = module.YoloPredictor(weights=fake_ultralytics, device="cpu")
     assert predictor.description == "yolo (best.pt)"
+
+
+# ------------------------------------------------------------ half precision
+
+
+def test_half_is_a_yolo_switch_that_is_off_unless_set():
+    spec = sm.normalize_model({"backend": "yolo", "weights": "best.pt"})
+    assert spec["half"] is None
+    spec = sm.normalize_model({"backend": "yolo", "weights": "best.pt", "half": True})
+    assert spec["half"] is True
+    with pytest.raises(sm.SegmentationModelError, match="true or false"):
+        sm.normalize_model({"backend": "yolo", "weights": "best.pt", "half": 1})
+    with pytest.raises(sm.SegmentationModelError, match="half only applies"):
+        sm.normalize_model({"weights": "model_final.pth", "half": True})
+
+
+def test_half_reaches_the_model_only_on_a_gpu(fake_ultralytics, capsys):
+    make(fake_ultralytics, device="cuda:0", half=True).predict(frame())
+    assert FakeYOLO.last.calls[0]["half"] is True
+
+    make(fake_ultralytics).predict(frame())
+    assert "half" not in FakeYOLO.last.calls[0]
+
+    capsys.readouterr()
+    make(fake_ultralytics, device="cpu", half=True).predict(frame())
+    assert "half" not in FakeYOLO.last.calls[0]
+    assert "full precision" in capsys.readouterr().out
+
+
+def test_a_newer_ultralytics_is_asked_in_its_own_words(fake_ultralytics, monkeypatch):
+    """ultralytics replaced half=True with quantize=16; the old spelling
+    still works there but warns on every frame."""
+    cfg = types.ModuleType("ultralytics.cfg")
+    cfg.DEFAULT_CFG_DICT = {"quantize": None}
+    monkeypatch.setitem(sys.modules, "ultralytics.cfg", cfg)
+    make(fake_ultralytics, device="cuda:0", half=True).predict(frame())
+    call = FakeYOLO.last.calls[0]
+    assert call["quantize"] == 16 and "half" not in call
+
+
+def test_contours_made_at_another_precision_are_refused_and_redone(
+    tmp_path, monkeypatch, fake_ultralytics
+):
+    video = make_video(tmp_path / "clip.avi")
+    contours_dir = tmp_path / "contours"
+    table = yolo_table(fake_ultralytics, contours_dir, half=True)
+    toml_path = write_session(
+        tmp_path, "pen1", [video], number_of_animals=1, segmentation_model=table
+    )
+    run_exporter(monkeypatch, "--session", toml_path, "--device", "cpu")
+    with h5py.File(contours_dir / "clip.h5") as file:
+        assert int(file.attrs["half"]) == 1
+
+    def prepare(model):
+        session = Session()
+        session.set_parameters(
+            reset=True,
+            video_paths=[str(video)],
+            number_of_animals=1,
+            output_dir=str(tmp_path / "out"),
+            segmentation_model=model,
+        )
+        session.prepare_tracking()
+
+    prepare(table)
+    without = {key: value for key, value in table.items() if key != "half"}
+    with pytest.raises(IdtrackeraiError, match="half is true"):
+        prepare(without)
+
+    # the same table without half exports again instead of keeping the file
+    toml_path = write_session(
+        tmp_path, "pen1", [video], number_of_animals=1, segmentation_model=without
+    )
+    FakeYOLO.last = None
+    run_exporter(monkeypatch, "--session", toml_path, "--device", "cpu")
+    assert FakeYOLO.last is not None
+    with h5py.File(contours_dir / "clip.h5") as file:
+        assert int(file.attrs["half"]) == 0
+    prepare(without)
+
+
+def test_half_on_the_command_line(tmp_path, monkeypatch, fake_ultralytics, capsys):
+    video = make_video(tmp_path / "clip.avi")
+    out = tmp_path / "contours"
+    run_exporter(
+        monkeypatch, "--backend", "yolo", "--weights", fake_ultralytics,
+        "--videos", video, "--output-dir", out, "--max-instances", 3, "--half",
+    )  # fmt: skip
+    with h5py.File(out / "clip.h5") as file:
+        assert int(file.attrs["half"]) == 1
+
+    with pytest.raises(SystemExit):
+        run_exporter(
+            monkeypatch, "--weights", fake_ultralytics, "--videos", video,
+            "--output-dir", out, "--half",
+        )  # fmt: skip
+    assert "--half only applies to --backend yolo" in capsys.readouterr().err

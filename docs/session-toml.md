@@ -105,6 +105,7 @@ session avoids the question.
 | `min_size` | from `training_metadata.json`, else 640 | Short side the frame is resized to for inference. Must match training. Detectron2 only. |
 | `prompt` | none | SAM 3 only, and required there: the word for the animal. |
 | `imgsz` | the model's own | YOLO only: the size frames are resized to for the network. Unset, the size the model was trained at. |
+| `half` | `false` | YOLO only: run the network at half precision (FP16). Faster on a CUDA GPU, ignored on a CPU. |
 | `on_overlap` | `'merge'` | `'merge'`: overlapping animals become one blob and idtracker.ai's crossing detection takes over. `'split'`: the detector separates them. `'keep'`: masks untouched. |
 | `merge_overlap` | `0.15` | With `merge`: fuse two masks whose intersection covers this fraction of the smaller one. |
 | `min_component`, `dilate`, `dedup_iou`, `min_area` | `80`, `1`, `0.7`, `1.0` | Mask clean-up, as the exporter's flags of the same names. |
