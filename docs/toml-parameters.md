@@ -58,6 +58,7 @@ Both stages read the same `.toml`:
 | `max_instances` | `number_of_animals` | both | Most detections kept per frame. Leave it unset so it follows the bird count for that pen and day. With SAM 3 and YOLO, `0` keeps every detection. |
 | `prompt` | none | sam3 (required) | The word for the animal, e.g. `'chicken'`. |
 | `imgsz` | the model's own | yolo | Size frames are resized to for the network. Unset, the size the model was trained at. |
+| `half` | `false` | yolo | Run the network at half precision (FP16). Faster on a CUDA GPU, ignored on a CPU. |
 | `config` | from `training_metadata.json`, else `mask_rcnn_R_50_FPN_3x` | detectron2 | The model-zoo config the model was fine-tuned from. |
 | `num_classes` | from `training_metadata.json`, else 1 (80 for `model_zoo`) | detectron2 | Number of classes in the model. |
 | `classes` | all | detectron2 | Class indices to keep, e.g. `[14]` for COCO's "bird" with `weights = 'model_zoo'`. |

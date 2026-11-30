@@ -213,6 +213,11 @@ def stale_reason(output: Path, video: Path, args, enhancement: dict) -> str | No
         imgsz = int(getattr(args, "imgsz", None) or 0)
         if recorded_imgsz != imgsz:
             return f"imgsz differs (file: {recorded_imgsz}, now: {imgsz})"
+        # a file from before the option existed was made at full precision
+        recorded_half = bool(int(attrs.get("half", 0)))
+        half = bool(getattr(args, "half", None))
+        if recorded_half != half:
+            return f"half differs (file: {recorded_half}, now: {half})"
     try:
         recorded_classes = json.loads(attrs.get("classes", "null"))
     except (TypeError, ValueError):
@@ -517,6 +522,7 @@ def build_predictor(args, metadata: dict | None):
             score_threshold=args.score_threshold,
             max_instances=args.max_instances,
             imgsz=getattr(args, "imgsz", None),
+            half=bool(getattr(args, "half", None)),
             classes=getattr(args, "classes", None),
         )
     else:
@@ -744,6 +750,7 @@ def _export_opened_video(
         backend_provenance["prompt"] = args.prompt
     if args.backend == "yolo":
         backend_provenance["imgsz"] = int(getattr(args, "imgsz", None) or 0)
+        backend_provenance["half"] = int(bool(getattr(args, "half", None)))
 
     write_contours(
         partial,
@@ -921,6 +928,13 @@ def main():
         help="with --backend yolo, the size frames are resized to for the"
         " network (default: the size the model was trained at)",
     )
+    parser.add_argument(
+        "--half",
+        action="store_true",
+        default=None,
+        help="with --backend yolo, run the network at half precision (FP16):"
+        " faster on a CUDA GPU, ignored on a CPU (default: full precision)",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument(
         "--min-component",
@@ -980,6 +994,7 @@ def main():
             "--prompt": args.prompt,
             "--classes": args.classes,
             "--imgsz": args.imgsz,
+            "--half": args.half,
         }
         used = [flag for flag, value in model_flags.items() if value is not None]
         if used:
@@ -1018,6 +1033,8 @@ def main():
     }
     if args.imgsz is not None and args.backend != "yolo":
         parser.error("--imgsz only applies to --backend yolo")
+    if args.half and args.backend != "yolo":
+        parser.error("--half only applies to --backend yolo")
     if args.backend == "yolo":
         if args.prompt:
             parser.error("--prompt only applies to --backend sam3")
@@ -1205,7 +1222,7 @@ def main():
 _MODEL_OPTIONS = (
     "backend", "prompt", "config", "num_classes", "min_size", "classes",
     "score_threshold", "on_overlap", "merge_overlap", "min_component",
-    "dilate", "dedup_iou", "min_area", "device", "imgsz",
+    "dilate", "dedup_iou", "min_area", "device", "imgsz", "half",
 )
 
 

@@ -130,6 +130,11 @@ class YoloPanel(ColabNotebookExport, QWidget):
         self.imgsz.setSpecialValueText("as trained")
         self.imgsz.valueChanged.connect(lambda _v: self._update_export_command())
 
+        # Off is full precision, which is what a model is validated at
+        # unless its own runs said otherwise.
+        self.half = QCheckBox("Half precision (FP16)")
+        self.half.toggled.connect(lambda _on: self._update_export_command())
+
         self.gpu_status = WrappedLabel()
         self.gpu_status.setText(self._gpu_text())
 
@@ -142,7 +147,8 @@ class YoloPanel(ColabNotebookExport, QWidget):
         grid.addWidget(self.max_instances, 2, 1)
         grid.addWidget(QLabel("Image size"), 3, 0)
         grid.addWidget(self.imgsz, 3, 1)
-        grid.addWidget(self.gpu_status, 4, 0, 1, 3)
+        grid.addWidget(self.half, 4, 1)
+        grid.addWidget(self.gpu_status, 5, 0, 1, 3)
         return box
 
     # ------------------------------------------------------ exporting contours
@@ -341,14 +347,15 @@ class YoloPanel(ColabNotebookExport, QWidget):
     def model_spec(self) -> dict | None:
         """The session's [segmentation_model] table, or None without weights.
 
-        'Animals per frame' and 'Image size' are written only when set here:
-        left out, tracking takes the cap from number_of_animals and accepts
-        the size the model was trained at.
+        'Animals per frame', 'Image size' and 'Half precision' are written
+        only when set here: left out, tracking takes the cap from
+        number_of_animals, accepts the size the model was trained at, and
+        expects contours made at full precision.
         """
         if self.weights is None:
             return None
         spec = dict(self._loaded_spec)
-        for key in ("max_instances", "imgsz"):
+        for key in ("max_instances", "imgsz", "half"):
             spec.pop(key, None)
         spec.update(
             backend="yolo",
@@ -360,6 +367,8 @@ class YoloPanel(ColabNotebookExport, QWidget):
             spec["max_instances"] = self.max_instances.value()
         if self.imgsz.value():
             spec["imgsz"] = self.imgsz.value()
+        if self.half.isChecked():
+            spec["half"] = True
         return spec
 
     def set_model_spec(self, spec: dict | None) -> None:
@@ -380,6 +389,7 @@ class YoloPanel(ColabNotebookExport, QWidget):
         self.score_threshold.setValue(spec["score_threshold"])
         self.max_instances.setValue(spec["max_instances"] or 0)
         self.imgsz.setValue(spec["imgsz"] or 0)
+        self.half.setChecked(bool(spec["half"]))
         if spec.get("contours_dir"):
             self.contours_dir = Path(spec["contours_dir"])
         self._set_weights(Path(spec["weights"]))  # refreshes everything else
@@ -426,6 +436,7 @@ class YoloPanel(ColabNotebookExport, QWidget):
             score_threshold=self.score_threshold.value(),
             max_instances=self.effective_max_instances(),
             imgsz=self.imgsz.value() or None,
+            half=self.half.isChecked(),
             classes=self._loaded_spec.get("classes"),
             on_overlap=self._loaded_spec.get("on_overlap", "merge"),
             enhancement=self.settings(),
@@ -515,6 +526,8 @@ class YoloPanel(ColabNotebookExport, QWidget):
         ]
         if self.imgsz.value():
             parts.append(f"--imgsz {self.imgsz.value()}")
+        if self.half.isChecked():
+            parts.append("--half")
         parts.extend(fp.settings_to_flags(self.settings()))
         self.export_command.setPlainText(" ".join(parts))
 
@@ -592,6 +605,7 @@ class YoloPanel(ColabNotebookExport, QWidget):
             (self.score_threshold, "yolo_score_threshold"),
             (self.max_instances, "yolo_max_instances"),
             (self.imgsz, "yolo_imgsz"),
+            (self.half, "yolo_half"),
             (self.export_button, "yolo_export"),
             (self.reexport, "yolo_reexport"),
             (self.contours_button, "yolo_contours_dir"),

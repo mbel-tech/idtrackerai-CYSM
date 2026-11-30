@@ -67,6 +67,7 @@ contours_dir = '/content/drive/MyDrive/contours/R2_01_10_P5'
 | `weights` | required | Path of the segmentation model's `best.pt`. |
 | `score_threshold` | `0.7` | Confidence below which an outline is dropped. Set the value the model was validated at. |
 | `imgsz` | the model's own | Size frames are resized to for the network. Leave unset to use the training size. |
+| `half` | `false` | Run the network at half precision (FP16): faster on a CUDA GPU, ignored on a CPU. Outlines can differ by a pixel from full precision, so keep one setting for a whole study. |
 | `max_instances` | `number_of_animals` | Most outlines kept per frame, best first. `0` keeps all. |
 | `classes` | all | Class indices to keep, when the model has more than the animal. |
 | `contours_dir` | required unless `external_contours` is set | Where the contour files go, one `<clip>.h5` per video. |
@@ -95,7 +96,8 @@ idtrackerai --load session.toml --track          # tracks from them
 ```
 
 The export can be stopped and restarted: finished clips are skipped, and a
-file made with other weights, confidence, image size or frame range is redone.
+file made with other weights, confidence, image size, precision or frame range
+is redone.
 Before tracking, idtracker.ai checks the contour files against the table and
 refuses ones that do not match.
 
@@ -106,6 +108,8 @@ idtrackerai_d2_export --backend yolo --weights best.pt \
     --videos 'clips/*.mp4' --output-dir contours/ \
     --score-threshold 0.5 --max-instances 9
 ```
+
+Add `--imgsz 1280` or `--half` for what the table's `imgsz` and `half` set.
 
 ### Exit codes, when scripting this
 
@@ -170,7 +174,7 @@ than decoding from the Drive mount.
 
 - **Choose best.pt**, then set the confidence. *Animals per frame* follows the
   session's number of animals and *Image size* the model's training size unless
-  you set them.
+  you set them. *Half precision (FP16)* is off unless you tick it.
 - **Export contours** runs the model over the session's clips (only the
   tracking intervals) and switches the session onto the files when it finishes.
   With no GPU it asks first, since a CPU manages only a few frames per second.
