@@ -6,6 +6,8 @@
 [![Upstream](https://img.shields.io/badge/fork%20of-idtracker.ai-lightgrey)](https://gitlab.com/polavieja_lab/idtrackerai)
 [![eLife](https://img.shields.io/badge/cite-10.7554%2FeLife.107602-blue)](https://doi.org/10.7554/eLife.107602)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24103557-blue)](https://doi.org/10.5281/zenodo.24103557)
+[![PyPI](https://img.shields.io/pypi/v/idtrackerai-CYSM)](https://pypi.org/project/idtrackerai-CYSM/)
+[![tests](https://github.com/mbel-tech/idtrackerai-CYSM/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/mbel-tech/idtrackerai-CYSM/actions/workflows/tests.yml)
 
 A fork of [idtracker.ai](https://idtracker.ai) that takes animal outlines from
 an external instance-segmentation model — a fine-tuned Detectron2 Mask R-CNN, or
