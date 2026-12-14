@@ -1,0 +1,66 @@
+name: Bug report
+description: Something in idtrackerai-CYSM does not work as documented
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. This is an **unofficial fork** of idtracker.ai:
+        please report problems with it here, not to the upstream project.
+        Only report upstream if the problem also happens with unmodified
+        idtracker.ai.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `pip show idtrackerai-CYSM`
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: Segmentation backend
+      options:
+        - Thresholding
+        - Detectron2 Mask R-CNN
+        - SAM 3
+        - YOLO
+        - External contours file
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. Windows 11, Ubuntu 22.04, Google Colab
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU
+      description: GPU and CUDA version, or 'none'
+    validations:
+      required: true
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The session log file, or the terminal output around the error.
+      render: text
+    validations:
+      required: true

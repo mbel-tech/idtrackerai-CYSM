@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Problem with unmodified idtracker.ai?
+    url: https://gitlab.com/polavieja_lab/idtrackerai/-/issues
+    about: "Only if it reproduces without this fork: see the README notice."
