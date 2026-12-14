@@ -22,13 +22,14 @@ body:
   - type: dropdown
     id: backend
     attributes:
-      label: Segmentation backend
+      label: Segmentation source
+      description: As chosen in the Segmentation App. Tracking with Detectron2 Mask R-CNN outlines goes through 'External contours'.
       options:
         - Thresholding
-        - Detectron2 Mask R-CNN
+        - External contours
         - SAM 3
         - YOLO
-        - External contours file
+        - Detectron2 pipeline (preparing or training a model)
     validations:
       required: true
 

@@ -4,10 +4,10 @@
 
 ## Test plan
 
-<!-- The commands you ran, e.g. `pytest tests/` -->
+<!-- The commands you ran, e.g. `python -m pytest tests -q --ignore=tests/smoke_test.py` -->
 
 ## Checklist
 
-- [ ] `pytest` passes
+- [ ] `python -m pytest tests -q --ignore=tests/smoke_test.py` passes (what CI runs; `tests/smoke_test.py` needs PyTorch and a real video)
 - [ ] Docs updated if behaviour changed (`README.md`, `USER_GUIDE.md`, `docs/`)
 - [ ] Upstream identity-tracking code is untouched, or the reason it was touched is explained above
