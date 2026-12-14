@@ -47,11 +47,11 @@ ERROR_MSG = (
     "\n{}\nIf this error happens right after the installation,"
     " check our installation troubleshooting guide"
     " https://idtracker.ai/latest/install/installation_troubleshooting.html"
-    "\n\nIf this error persists please let us know by following any of the following"
-    " options:\n  - Posting on https://groups.google.com/g/idtrackerai_users\n  -"
-    " Opening an issue at https://gitlab.com/polavieja_lab/idtrackerai\n  - Sending an"
-    " email to info@idtracker.ai\nShare the log file ({}) when doing"
-    " any of the options above"
+    "\n\nYou are running idtrackerai-CYSM, an unofficial fork of idtracker.ai."
+    " If this error persists, open an issue at"
+    " https://github.com/mbel-tech/idtrackerai-CYSM/issues and attach the log"
+    " file ({}).\nPlease do not report it to the idtracker.ai developers unless it"
+    " also happens with unmodified idtracker.ai."
 )
 
 LEVEL_FORMAT = {
