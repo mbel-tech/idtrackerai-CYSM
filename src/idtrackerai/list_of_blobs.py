@@ -313,6 +313,20 @@ class ListOfBlobs:
             n_removed += len(indices)
         return n_removed
 
+    def swap_identities(self, frame_number: int, id_a: int, id_b: int) -> None:
+        """Exchanges two identities in a frame, wherever they are in it."""
+        exchange = {id_a: id_b, id_b: id_a}
+        for blob in self.blobs_in_video[frame_number]:
+            identities = blob.all_final_identities
+            if id_a not in identities and id_b not in identities:
+                continue
+            blob.init_validator_variables()
+            edited = blob.user_generated_identities
+            edited.extend([None] * (len(identities) - len(edited)))
+            for index, identity in enumerate(identities):
+                if identity in exchange:
+                    edited[index] = exchange[identity]
+
     def update_centroid(
         self, frame_number: int, centroid_id: int, old_centroid, new_centroid
     ):

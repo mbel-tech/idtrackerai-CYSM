@@ -57,6 +57,8 @@ Validator changes
 - New Video Info tab.
 - ``Set jump to miss ID`` and ``Set duplicates to miss ID`` buttons under the list
   of errors, backed by a new ``ListOfBlobs.remove_identity()``.
+- ``Swap?`` rows in the list of errors where two identities seem exchanged, with
+  ``Swap IDs...`` to exchange them over a range of frames.
 
 Segmentation changes
 --------------------

@@ -240,6 +240,26 @@ is clearly right, correcting it by hand saves data.
 Both buttons act only on the errors that are in the list, so **Min duration**
 and **Filter pair** apply, and each click is one Ctrl+Z step.
 
+### Swap? rows, Swap IDs... and Not a swap
+
+**Points at places where two identities may have been exchanged.** A "Swap?" row
+means that exchanging the two identities there makes both paths at least twice
+as short. The minimum distance is set in **Possible swaps** (default 40 px, 0
+turns it off). Nothing is corrected until you look at it and confirm.
+
+**Swap IDs...** exchanges the two identities from the start of the selected row
+to an end frame. It proposes the last frame before the same pair seems to swap
+back, or the end of the video, and you can change it. Unlike "Swap with...", it
+is not limited to one fragment. **Not a swap** takes the row off the list until
+the session is opened again.
+
+- **It cannot see every swap.** It only uses positions, so it misses animals
+  that were exchanged while on top of each other, or while one of them had no
+  position for more than 25 frames. An empty list does not prove there are none.
+- **"To the end of the video" is a guess.** The identities can become right
+  again at a crossing that leaves no trace. Check a few later frames.
+- It is off for more than 30 animals, where comparing all pairs is too slow.
+
 ## The interpolator
 
 **PCHIP, a mode that cannot overshoot.** A cubic or fifth-order spline through
@@ -313,14 +333,15 @@ means leaving the Validator.
 | File | What changed |
 |---|---|
 | `extra_tools/validator/validation_GUI.py` | Undo stack, Swap/Extend/Merge, resilient save, autosave, presence-interval dialog, `I` and Ctrl+Z |
-| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged, Set jump to miss ID, Set duplicates to miss ID |
+| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged, Set jump to miss ID, Set duplicates to miss ID, Swap? rows |
+| `extra_tools/validator/widgets/swaps.py` | New — places where two identities seem exchanged, in plain NumPy |
 | `extra_tools/validator/widgets/cleanup.py` | New — which frames a jump away and back covers, in plain NumPy |
 | `extra_tools/validator/widgets/gaps.py` | New — the straight line across a gap and the "nobody is near" test, in plain NumPy |
 | `extra_tools/validator/widgets/interpolator.py` | PCHIP, Linear default, Enter to apply, click-to-jump, `batch_interpolate` |
 | `extra_tools/validator/widgets/length_calibrator.py` | Preview line, delete-by-row, numeric distance prompt |
 | `extra_tools/validator/widgets/video_info.py` | New — the Video Info tab |
 | `blob.py` | `swap_identity`, `propagate_swap_identity` |
-| `list_of_blobs.py` | `merge_blobs`, `remove_identity`, `save(verbose=…)` |
+| `list_of_blobs.py` | `merge_blobs`, `remove_identity`, `swap_identities`, `save(verbose=…)` |
 | `session.py` | `presence_intervals` |
 | `GUI_tools/widgets_utils/canvas.py` | `move_event` signal, mouse tracking |
 | `GUI_tools/widgets_utils/custom_list.py` | `removedItemIndex` signal |

@@ -9,6 +9,7 @@ from qtpy.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QPushButton,
     QSpinBox,
@@ -25,8 +26,10 @@ from idtrackerai.GUI_tools import get_icon, key_event_modifier
 
 from .cleanup import away_spans
 from .gaps import find_gap_anchors, gap_is_unambiguous
+from .swaps import find_swaps
 
 FLAG_COLUMN = 4
+PARTNER_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class CustomTableWidget(QTableWidget):
@@ -62,6 +65,8 @@ class ErrorsExplorer(QWidget):
     # list of (identity, start, length), identity counted from 1
     set_missing = Signal(list, str)
     # list of (identity, start, length) and the description of the edit
+    swap_range = Signal(int, int, int, int)
+    # identity a, identity b, first frame, last frame (included)
 
     def __init__(self):
         super().__init__()
@@ -177,6 +182,37 @@ class ErrorsExplorer(QWidget):
         flag_row.addWidget(self.interpolate_flagged_btn)
         flag_row.addStretch()
 
+        swap_row = QHBoxLayout()
+        swap_row.addWidget(QLabel("Possible swaps"))
+        self.min_swap = QSpinBox()
+        self.min_swap.setRange(0, 9999)
+        self.min_swap.setValue(40)
+        self.min_swap.setPrefix("over ")
+        self.min_swap.setSuffix(" px")
+        self.min_swap.setSpecialValueText("disabled")
+        self.min_swap.setToolTip(
+            "List as Swap? the places where exchanging two identities makes both"
+            " paths much shorter, if together they move more than this distance."
+            " Swaps of animals on top of each other cannot be seen this way."
+        )
+        self.min_swap.valueChanged.connect(self.update_list_of_errors)
+        swap_row.addWidget(self.min_swap)
+        self.swap_btn = QPushButton("Swap IDs...")
+        self.swap_btn.setToolTip(
+            "Exchange the two identities of the selected Swap? row, from its"
+            " start to a frame that you can change. Ctrl+Z undoes it."
+        )
+        self.swap_btn.clicked.connect(self.swap_selected)
+        swap_row.addWidget(self.swap_btn)
+        self.not_a_swap_btn = QPushButton("Not a swap")
+        self.not_a_swap_btn.setToolTip(
+            "Take the selected Swap? row off the list until the session is"
+            " opened again."
+        )
+        self.not_a_swap_btn.clicked.connect(self.dismiss_selected_swap)
+        swap_row.addWidget(self.not_a_swap_btn)
+        swap_row.addStretch()
+
         self.flag_summary = QLabel()
 
         missing_row = QHBoxLayout()
@@ -238,6 +274,7 @@ class ErrorsExplorer(QWidget):
         layout.addLayout(flag_row)
         layout.addWidget(self.flag_summary)
         layout.addLayout(missing_row)
+        layout.addLayout(swap_row)
         layout.addWidget(self.missing_summary)
         self.setLayout(layout)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -248,6 +285,7 @@ class ErrorsExplorer(QWidget):
         self.non_accepted_jumps: np.ndarray
         self.in_tracking_interval: np.ndarray
         self.session: Session | None = None
+        self.dismissed_swaps: set[tuple[int, int, int]] = set()
 
     def cell_clicked(self, row: int, col: int):
         if row < 0 or col < 0:
@@ -265,6 +303,11 @@ class ErrorsExplorer(QWidget):
                 where = self.trajectories[start - 1 : start + length + 1, identity - 1]
             else:
                 where = self.trajectories[start : start + length + 1, identity - 1]
+        elif kind == "Swap?":
+            pair = [identity - 1, self.swap_partner(row) - 1]
+            where = self.trajectories[max(0, start - 1) : start + 1, pair]
+            where = where.reshape(-1, 2)
+            where = where[~np.isnan(where[:, 0])]
         elif kind == "No id":
             for blob in self.list_of_blobs.blobs_in_video[start]:
                 for blob_id, centroid in blob.final_ids_and_centroids:
@@ -297,6 +340,7 @@ class ErrorsExplorer(QWidget):
         self.unidentified = unidentified
         self.duplicated = duplicated
         self.list_of_blobs = blobs
+        self.dismissed_swaps.clear()
         self.non_accepted_jumps = np.ones((traj.shape[0] - 1, traj.shape[1]), bool)
         if tracking_intervals is None:
             self.in_tracking_interval = np.ones(len(traj), bool)
@@ -376,6 +420,7 @@ class ErrorsExplorer(QWidget):
     def update_list_of_errors(self):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
+        self.list_swaps()
         for error_kind, errors_for_id in self.getErrors().items():
             for identity, starts, lengths in errors_for_id:
                 for start, length in zip(starts, lengths):
@@ -393,6 +438,80 @@ class ErrorsExplorer(QWidget):
         self.table.setSortingEnabled(True)
         if self.autoselect_errors.isChecked():
             self.table.selectRow(0)
+
+    def list_swaps(self) -> None:
+        """Adds a row for each possible swap. The Length is the proposed range."""
+        if self.min_swap.value() == 0:
+            return
+        for id_a, id_b, start, length in find_swaps(
+            self.trajectories, self.duplicated, self.min_swap.value()
+        ):
+            if (id_a, id_b, start) in self.dismissed_swaps:
+                continue
+            if self.filter_pair_btn.isChecked() and {id_a, id_b} != {
+                self.id_1.value(),
+                self.id_2.value(),
+            }:
+                continue
+            identities = CustomTableWidgetItem(id_a)
+            identities.setText(f"{id_a} \u2194 {id_b}")
+            identities.setData(PARTNER_ROLE, id_b)
+            self.table.insertRow(0)
+            self.table.setItem(0, 0, CustomTableWidgetItem("Swap?"))
+            self.table.setItem(0, 1, identities)
+            self.table.setItem(0, 2, CustomTableWidgetItem(start))
+            self.table.setItem(0, 3, CustomTableWidgetItem(length))
+            self.table.setItem(0, FLAG_COLUMN, self.make_flag_item("Swap?"))
+
+    def swap_partner(self, row: int) -> int:
+        """The second identity of a Swap? row; the first is in the usual place."""
+        return self.table.item(row, 1).data(PARTNER_ROLE)
+
+    def selected_swap(self) -> tuple[int, int, int, int] | None:
+        """`(identity_a, identity_b, start, length)` of the selected Swap? row."""
+        row = self.table.currentRow()
+        if row < 0 or self.table.item(row, 0).text() != "Swap?":
+            self.missing_summary.setText("Select a Swap? row first")
+            return None
+        id_a, start, length = (
+            self.table.item(row, column).data(Qt.ItemDataRole.UserRole)
+            for column in (1, 2, 3)
+        )
+        return id_a, self.swap_partner(row), start, length
+
+    def swap_selected(self) -> None:
+        """Asks where the selected swap ends and exchanges the identities."""
+        swap = self.selected_swap()
+        if swap is None:
+            return
+        id_a, id_b, start, length = swap
+        last_frame = len(self.trajectories) - 1
+        proposed = start + length - 1
+        reason = (
+            "the end of the video"
+            if proposed == last_frame
+            else "the last frame before they seem to swap back"
+        )
+        end, ok = QInputDialog.getInt(
+            self,
+            "Swap identities",
+            f"Exchange identities {id_a} and {id_b} from frame {start} to frame:"
+            f"\n({proposed} is {reason})",
+            proposed,
+            start,
+            last_frame,
+        )
+        if ok:
+            self.swap_range.emit(id_a, id_b, start, end)
+            self.missing_summary.setText(
+                f"Exchanged identities {id_a} and {id_b} in frames {start}-{end}"
+            )
+
+    def dismiss_selected_swap(self) -> None:
+        swap = self.selected_swap()
+        if swap is not None:
+            self.dismissed_swaps.add(swap[:3])
+            self.update_list_of_errors()
 
     @staticmethod
     def make_flag_item(error_kind: str) -> QTableWidgetItem:
