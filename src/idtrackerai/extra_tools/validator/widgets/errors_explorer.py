@@ -23,6 +23,7 @@ from superqt import QToggleSwitch
 from idtrackerai import ListOfBlobs, Session
 from idtrackerai.GUI_tools import get_icon, key_event_modifier
 
+from .cleanup import away_spans
 from .gaps import find_gap_anchors, gap_is_unambiguous
 
 FLAG_COLUMN = 4
@@ -59,6 +60,8 @@ class ErrorsExplorer(QWidget):
     # kind, start, end, where, id
     interpolate_all_flagged = Signal(list)
     # list of (identity, start, length), identity counted from 1
+    set_missing = Signal(list, str)
+    # list of (identity, start, length) and the description of the edit
 
     def __init__(self):
         super().__init__()
@@ -176,6 +179,36 @@ class ErrorsExplorer(QWidget):
 
         self.flag_summary = QLabel()
 
+        missing_row = QHBoxLayout()
+        self.jumps_to_missing_btn = QPushButton("Set jump to miss ID")
+        self.jumps_to_missing_btn.setToolTip(
+            "For every Jump in the list, remove the positions of that identity"
+            " from the jump until it is back where it was. Jumps with no return"
+            " stay in the list. Ctrl+Z undoes all of them at once."
+        )
+        self.jumps_to_missing_btn.clicked.connect(self.jumps_to_missing)
+        missing_row.addWidget(self.jumps_to_missing_btn)
+
+        self.duplicates_to_missing_btn = QPushButton("Set duplicates to miss ID")
+        self.duplicates_to_missing_btn.setToolTip(
+            "Remove both positions of every duplication in the list that is"
+            " longer than this number of frames. Ctrl+Z undoes all of them at"
+            " once."
+        )
+        self.duplicates_to_missing_btn.clicked.connect(self.duplicates_to_missing)
+        missing_row.addWidget(self.duplicates_to_missing_btn)
+        self.max_duplication = QSpinBox()
+        self.max_duplication.setRange(0, 99999)
+        self.max_duplication.setValue(10)
+        self.max_duplication.setPrefix("longer than ")
+        self.max_duplication.setSuffix(" frames")
+        self.max_duplication.setToolTip(self.duplicates_to_missing_btn.toolTip())
+        missing_row.addWidget(self.max_duplication)
+        missing_row.addStretch()
+
+        self.missing_summary = QLabel()
+        self.missing_summary.setWordWrap(True)
+
         self.autoselect_errors = QCheckBox("Autoselect first error")
 
         layout = QVBoxLayout()
@@ -204,6 +237,8 @@ class ErrorsExplorer(QWidget):
         layout.addLayout(pair_row)
         layout.addLayout(flag_row)
         layout.addWidget(self.flag_summary)
+        layout.addLayout(missing_row)
+        layout.addWidget(self.missing_summary)
         self.setLayout(layout)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -354,6 +389,7 @@ class ErrorsExplorer(QWidget):
                     self.table.setItem(0, FLAG_COLUMN, self.make_flag_item(error_kind))
         self.left_label.setText(f"List of errors ({self.table.rowCount()} errors)")
         self.flag_summary.setText("")
+        self.missing_summary.setText("")
         self.table.setSortingEnabled(True)
         if self.autoselect_errors.isChecked():
             self.table.selectRow(0)
@@ -450,19 +486,88 @@ class ErrorsExplorer(QWidget):
             )
         self.flag_summary.setText(summary)
 
-    def get_impossible_jumps(self):
+    def rows_of(self, kind: str) -> list[tuple[int, int, int]]:
+        """`(identity, start, length)` of the listed errors of a kind, sorted."""
+        return sorted(
+            tuple(
+                self.table.item(row, column).data(Qt.ItemDataRole.UserRole)
+                for column in (1, 2, 3)
+            )
+            for row in range(self.table.rowCount())
+            if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == kind
+        )
+
+    def jumps_to_missing(self) -> None:
+        """Sets as missing every excursion that starts with a listed Jump.
+
+        While an identity is duplicated the trajectories hold whichever of its
+        positions came last, so it seems to jump between them. Blanking such a
+        jump would take the good position away too: it is left alone until the
+        duplication has been solved.
+        """
+        jumps = self.rows_of("Jump")
+        threshold = self.jump_speed_threshold()
+        if not jumps or threshold is None:
+            self.missing_summary.setText("No jumps in the list")
+            return
+        clean = [jump for jump in jumps if not self.touches_duplicate(*jump)]
+        spans, unresolved = away_spans(self.trajectories, clean, threshold)
+        n_duplicated = len(jumps) - len(clean)
+        for span in [span for span in spans if self.touches_duplicate(*span)]:
+            spans.remove(span)
+            n_duplicated += 1
+        if spans:
+            self.set_missing.emit(spans, f"Set {len(spans)} jumps to miss ID")
+        # The signal rebuilds the list, which clears the summary, so set it last.
+        n_frames = sum(length for _, _, length in spans)
+        self.missing_summary.setText(
+            f"{len(spans)} jumps set to miss ID ({n_frames} frames)."
+            f" {len(unresolved)} jumps with no clear return were left for you."
+            + (
+                f" {n_duplicated} touch a duplicate: solve that first."
+                if n_duplicated
+                else ""
+            )
+        )
+
+    def touches_duplicate(self, identity: int, start: int, length: int) -> bool:
+        """Whether the identity is duplicated in the span or right before it."""
+        frames = slice(max(0, start - 1), start + length)
+        return bool(self.duplicated[frames, identity - 1].any())
+
+    def duplicates_to_missing(self) -> None:
+        """Sets as missing the listed duplications longer than the limit."""
+        limit = self.max_duplication.value()
+        listed = self.rows_of("Dupl")
+        spans = [row for row in listed if row[2] > limit]
+        if spans:
+            self.set_missing.emit(spans, f"Set {len(spans)} duplicates to miss ID")
+        n_frames = sum(length for _, _, length in spans)
+        self.missing_summary.setText(
+            f"{len(spans)} duplicates set to miss ID ({n_frames} frames)."
+            f" {len(listed) - len(spans)} of {limit} frames or less were left."
+        )
+
+    def jump_speed_threshold(self) -> float | None:
+        """Pixels per frame above which a step is a Jump. None when disabled."""
         th = self.jumps_th.value()
         if th == 0 or not self.jumps_th_label.isChecked():
-            return []
+            return None
         speed = np.sqrt((np.diff(self.trajectories, axis=0) ** 2).sum(-1))
         with warnings.catch_warnings():
             warnings.filterwarnings("error")
             try:
                 mean, std = np.nanmean(speed), np.nanstd(speed)
             except RuntimeWarning:
-                return []
+                return None
+        return float(mean + th * float(std))
 
-        too_fast = (speed > (mean + th * float(std))) & self.non_accepted_jumps
+    def get_impossible_jumps(self):
+        threshold = self.jump_speed_threshold()
+        if threshold is None:
+            return []
+        speed = np.sqrt((np.diff(self.trajectories, axis=0) ** 2).sum(-1))
+        too_fast = (speed > threshold) & self.non_accepted_jumps
         out = get_list_of_Trues_for_id(too_fast)
         for _id, start, _length in out:
             start += 1

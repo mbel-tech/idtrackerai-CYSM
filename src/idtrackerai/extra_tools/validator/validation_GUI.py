@@ -460,6 +460,7 @@ class ValidationGUI(GUIBase):
         self.errorsExplorer.interpolate_all_flagged.connect(
             self.interpolator.batch_interpolate
         )
+        self.errorsExplorer.set_missing.connect(self.set_missing)
 
         self.id_labels = IdLabels()
         self.id_labels.needToDraw.connect(self.video_player.update)
@@ -802,6 +803,31 @@ class ValidationGUI(GUIBase):
                 self.current_frame_number,
                 self.current_frame_number + 1,
             )
+
+    def set_missing(self, spans: list[tuple[int, int, int]], description: str) -> None:
+        """Removes identities from ranges of frames, as one undoable edit.
+
+        `spans` are `(identity, start, length)`, identity counted from 1. Every
+        centroid the identity has in those frames goes, duplicated or not.
+        """
+        targets = {
+            (frame, identity)
+            for identity, start, length in spans
+            for frame in range(start, start + length)
+        }
+        if not targets:
+            return
+        frames = sorted({frame for frame, _ in targets})
+        snapshot = FramesSnapshot(self.blobs, frames)
+        try:
+            for frame, identity in targets:
+                self.blobs.remove_identity(frame, identity)
+        except Exception:
+            snapshot.restore()
+            raise
+        self.undo_manager._push(description, snapshot)
+        self.update_trajectories_range(frames[0], frames[-1] + 1)
+        logging.info(description)
 
     def manageDropedPaths(self, paths: Sequence[str]) -> None:
         if not paths:

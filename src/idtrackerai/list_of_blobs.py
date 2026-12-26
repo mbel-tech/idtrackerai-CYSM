@@ -287,6 +287,32 @@ class ListOfBlobs:
                         blob.user_generated_centroids[indx] = (-1, -1)
                         blob.user_generated_identities[indx] = -1
 
+    def remove_identity(self, frame_number: int, identity: int) -> int:
+        """Removes every centroid of an identity in a frame.
+
+        :meth:`remove_centroid` needs to be told which centroid, and the
+        trajectories array only knows one of them when the identity is
+        duplicated. Returns the number of centroids removed.
+        """
+        n_removed = 0
+        for blob in self.blobs_in_video[frame_number]:
+            identities = blob.all_final_identities
+            indices = [i for i, id_ in enumerate(identities) if id_ == identity]
+            if not indices:
+                continue
+            blob.init_validator_variables()
+            for edited in (
+                blob.user_generated_identities,
+                blob.user_generated_centroids,
+            ):
+                # None means "same as assigned", so padding is neutral
+                edited.extend([None] * (len(identities) - len(edited)))
+            for index in indices:
+                blob.user_generated_identities[index] = -1
+                blob.user_generated_centroids[index] = (-1, -1)
+            n_removed += len(indices)
+        return n_removed
+
     def update_centroid(
         self, frame_number: int, centroid_id: int, old_centroid, new_centroid
     ):
