@@ -175,6 +175,8 @@ Clicking an error will make video player focus on it and, if the clicked error i
 
 Every ``Miss id`` row has a *"Flag"* checkbox. *"Flag unambiguous"* ticks it for each gap in which no other animal comes closer than the *"Vicinity"* distance (in pixels) to the straight line across the gap, and *"Interpolate all flagged"* fills every ticked gap with that line in one step, which *Ctrl+Z* undoes as a whole. Gaps at the very start or end of the video have no line to draw and are skipped. The flags are cleared whenever the list of errors is rebuilt.
 
+*"Set jump to miss ID"* removes the positions of every identity that jumped away, from the jump until it is back where it was. Jumps with no clear return, and jumps that touch a duplication, are left in the list. *"Set duplicates to miss ID"* removes both positions of every duplication longer than the chosen number of frames. Each click is one *Ctrl+Z* step.
+
 .. _interpolator_link:
 
 Interpolator

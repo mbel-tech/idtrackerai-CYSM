@@ -214,6 +214,32 @@ Things to know:
 - **Recomputing is not instant.** The trajectories are recomputed from the
   first to the last frame of the batch, as with any edit.
 
+### Set jump to miss ID
+
+**Removes the positions of a fish that jumped away, until it is back.** For
+every "Jump" in the list, that identity becomes missing from the jump to the
+last frame before it returns, within 250 frames. The hole is then an ordinary
+"Miss id" gap, which can be flagged and interpolated.
+
+- **A jump with no clear return is left in the list.** So is a jump after which
+  the identity stayed longer than it had been before: nothing says which of the
+  two places is wrong.
+- **A jump that touches a duplication is left too.** A duplicated identity seems
+  to jump between its two positions. Solve the duplication first.
+- **New jumps can appear afterwards.** The threshold is an average plus a number
+  of standard deviations, and removing the largest jumps lowers both. Press it
+  again, or raise the threshold.
+
+### Set duplicates to miss ID
+
+Removes **both** positions of every "Dupl" error longer than the number of
+frames in the box next to the button (default 10). Shorter ones stay listed.
+Neither position is kept, not even the right one, so for a duplication where one
+is clearly right, correcting it by hand saves data.
+
+Both buttons act only on the errors that are in the list, so **Min duration**
+and **Filter pair** apply, and each click is one Ctrl+Z step.
+
 ## The interpolator
 
 **PCHIP, a mode that cannot overshoot.** A cubic or fifth-order spline through
@@ -287,13 +313,14 @@ means leaving the Validator.
 | File | What changed |
 |---|---|
 | `extra_tools/validator/validation_GUI.py` | Undo stack, Swap/Extend/Merge, resilient save, autosave, presence-interval dialog, `I` and Ctrl+Z |
-| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged |
+| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged, Set jump to miss ID, Set duplicates to miss ID |
+| `extra_tools/validator/widgets/cleanup.py` | New — which frames a jump away and back covers, in plain NumPy |
 | `extra_tools/validator/widgets/gaps.py` | New — the straight line across a gap and the "nobody is near" test, in plain NumPy |
 | `extra_tools/validator/widgets/interpolator.py` | PCHIP, Linear default, Enter to apply, click-to-jump, `batch_interpolate` |
 | `extra_tools/validator/widgets/length_calibrator.py` | Preview line, delete-by-row, numeric distance prompt |
 | `extra_tools/validator/widgets/video_info.py` | New — the Video Info tab |
 | `blob.py` | `swap_identity`, `propagate_swap_identity` |
-| `list_of_blobs.py` | `merge_blobs`, `save(verbose=…)` |
+| `list_of_blobs.py` | `merge_blobs`, `remove_identity`, `save(verbose=…)` |
 | `session.py` | `presence_intervals` |
 | `GUI_tools/widgets_utils/canvas.py` | `move_event` signal, mouse tracking |
 | `GUI_tools/widgets_utils/custom_list.py` | `removedItemIndex` signal |

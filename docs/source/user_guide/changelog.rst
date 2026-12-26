@@ -55,6 +55,8 @@ Validator changes
   from disk raising ``AttributeError``.
 - Holding a frame-step key scrubs through the video instead of stepping once.
 - New Video Info tab.
+- ``Set jump to miss ID`` and ``Set duplicates to miss ID`` buttons under the list
+  of errors, backed by a new ``ListOfBlobs.remove_identity()``.
 
 Segmentation changes
 --------------------
