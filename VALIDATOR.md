@@ -221,6 +221,9 @@ every "Jump" in the list, that identity becomes missing from the jump to the
 last frame before it returns, within 250 frames. The hole is then an ordinary
 "Miss id" gap, which can be flagged and interpolated.
 
+- **It assumes that the place before the jump is the right one.** If the identity
+  was on a reflection and jumps onto the real animal for a while, the good
+  positions are the ones removed. Look at a few before interpolating.
 - **A jump with no clear return is left in the list.** So is a jump after which
   the identity stayed longer than it had been before: nothing says which of the
   two places is wrong.

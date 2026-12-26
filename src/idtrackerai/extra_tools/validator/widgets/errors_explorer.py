@@ -219,8 +219,8 @@ class ErrorsExplorer(QWidget):
         self.jumps_to_missing_btn = QPushButton("Set jump to miss ID")
         self.jumps_to_missing_btn.setToolTip(
             "For every Jump in the list, remove the positions of that identity"
-            " from the jump until it is back where it was. Jumps with no return"
-            " stay in the list. Ctrl+Z undoes all of them at once."
+            " from the jump until it is back where it was. This assumes that it"
+            " was right before the jump. Jumps with no return stay in the list. Ctrl+Z undoes all of them at once."
         )
         self.jumps_to_missing_btn.clicked.connect(self.jumps_to_missing)
         missing_row.addWidget(self.jumps_to_missing_btn)
