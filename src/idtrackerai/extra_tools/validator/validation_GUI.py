@@ -461,6 +461,7 @@ class ValidationGUI(GUIBase):
             self.interpolator.batch_interpolate
         )
         self.errorsExplorer.set_missing.connect(self.set_missing)
+        self.errorsExplorer.swap_range.connect(self.swap_range)
 
         self.id_labels = IdLabels()
         self.id_labels.needToDraw.connect(self.video_player.update)
@@ -827,6 +828,25 @@ class ValidationGUI(GUIBase):
             raise
         self.undo_manager._push(description, snapshot)
         self.update_trajectories_range(frames[0], frames[-1] + 1)
+        logging.info(description)
+
+    def swap_range(self, id_a: int, id_b: int, start: int, end: int) -> None:
+        """Exchanges two identities from `start` to `end`, both included.
+
+        "Swap with..." follows a fragment. This one crosses fragments, which is
+        what a swap between two separate blobs needs.
+        """
+        frames = range(start, end + 1)
+        snapshot = FramesSnapshot(self.blobs, frames)
+        try:
+            for frame in frames:
+                self.blobs.swap_identities(frame, id_a, id_b)
+        except Exception:
+            snapshot.restore()
+            raise
+        description = f"Swap identities {id_a} and {id_b} ({start}-{end})"
+        self.undo_manager._push(description, snapshot)
+        self.update_trajectories_range(start, end + 1)
         logging.info(description)
 
     def manageDropedPaths(self, paths: Sequence[str]) -> None:

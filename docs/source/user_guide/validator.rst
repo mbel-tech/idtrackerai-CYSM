@@ -177,6 +177,8 @@ Every ``Miss id`` row has a *"Flag"* checkbox. *"Flag unambiguous"* ticks it for
 
 *"Set jump to miss ID"* removes the positions of every identity that jumped away, from the jump until it is back where it was. Jumps with no clear return, and jumps that touch a duplication, are left in the list. *"Set duplicates to miss ID"* removes both positions of every duplication longer than the chosen number of frames. Each click is one *Ctrl+Z* step.
 
+``Swap?`` rows mark places where exchanging two identities would make both paths much shorter. *"Swap IDs..."* exchanges them from there to a frame you can change, and *"Not a swap"* takes the row off the list. Swaps of animals on top of each other cannot be found this way.
+
 .. _interpolator_link:
 
 Interpolator
