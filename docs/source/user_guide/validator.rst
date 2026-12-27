@@ -179,6 +179,8 @@ Every ``Miss id`` row has a *"Flag"* checkbox. *"Flag unambiguous"* ticks it for
 
 ``Swap?`` rows mark places where exchanging two identities would make both paths much shorter. *"Swap IDs..."* exchanges them from there to a frame you can change, and *"Not a swap"* takes the row off the list. Swaps of animals on top of each other cannot be found this way.
 
+``Ping-pong`` rows mark three or more jumps of one identity in a row, each within 50 frames of the next. *"Set ping-pong to miss ID"* compares the picture with a background and removes the positions with no animal under them; when the identity was flipping between two real animals, it removes it from the first jump to the last. *"Setup background..."* makes that background from several videos of the same setup, so that an animal that does not move in one video is not part of it. With *"Check picture"* ticked, *"Flag unambiguous"* only flags a gap if the picture shows an animal on the line across it.
+
 .. _interpolator_link:
 
 Interpolator
