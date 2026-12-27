@@ -202,6 +202,58 @@ class TestInTheValidator:
         np.testing.assert_array_equal(gui.trajectories, before)
         assert gui.undo_manager.stack == []
 
+    def test_no_id_rows_can_be_hidden(self, gui):
+        explorer = gui.errorsExplorer
+        for frame in range(700, 720):
+            gui.blobs.add_blob(frame, (500.0, 500.0), 0)
+        gui.update_trajectories_range(0, gui.n_frames)
+        others = len(explorer.rows_of("Dupl"))
+        assert explorer.rows_of("No id") == [(-1, 700, 20)]
+        explorer.hide_no_id.setChecked(True)
+        assert explorer.rows_of("No id") == []
+        assert len(explorer.rows_of("Dupl")) == others
+        explorer.hide_no_id.setChecked(False)
+        assert explorer.rows_of("No id") == [(-1, 700, 20)]
+
+    def interpolate(self, gui, start, end):
+        """A gap of identity 3 from `start` to `end`, open in the interpolator."""
+        gui.set_missing([(3, start, end - start)], "a gap")
+        gui.interpolator.set_interpolation_params(3, start, end)
+        gui.interpolator.setActivated(True)
+
+    def test_remove_from_the_gap_to_a_later_frame(self, gui):
+        self.interpolate(gui, 600, 610)
+        before = gui.trajectories.copy()
+        gui.interpolator.current_frame = 640
+        gui.interpolator.remove_to_current_frame()
+        assert np.isnan(gui.trajectories[600:641, 2]).all()
+        assert not np.isnan(gui.trajectories[641, 2]).any()
+        assert not np.isnan(gui.trajectories[:, :2]).any()
+        assert (gui.interpolator.start, gui.interpolator.end) == (600, 641)
+        gui.undo_manager.undo()
+        assert np.array_equal(gui.trajectories, before, equal_nan=True)
+
+    def test_remove_from_an_earlier_frame_to_the_gap(self, gui):
+        self.interpolate(gui, 600, 610)
+        gui.interpolator.current_frame = 580
+        gui.interpolator.remove_to_current_frame()
+        assert np.isnan(gui.trajectories[580:610, 2]).all()
+        assert not np.isnan(gui.trajectories[579, 2]).any()
+        assert not np.isnan(gui.trajectories[610, 2]).any()
+        assert (gui.interpolator.start, gui.interpolator.end) == (580, 610)
+
+    def test_inside_the_gap_there_is_nothing_to_remove(self, gui, monkeypatch):
+        self.interpolate(gui, 600, 610)
+        warnings = []
+        monkeypatch.setattr(
+            gui.interpolator.popup, "warning", lambda *args: warnings.append(args)
+        )
+        before = gui.trajectories.copy()
+        gui.interpolator.current_frame = 605
+        gui.interpolator.remove_to_current_frame()
+        assert len(warnings) == 1
+        assert np.array_equal(gui.trajectories, before, equal_nan=True)
+
 
 @needs_torch
 class TestRemoveIdentity:

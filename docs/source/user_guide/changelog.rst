@@ -64,6 +64,11 @@ Validator changes
   positions with no animal under them. ``Setup background...`` makes the
   background it compares with from several videos of the same setup, and
   ``Flag unambiguous`` can use it too (``Check picture``).
+- ``Shift+R`` in the interpolator removes the identity from the gap to the
+  current frame as one edit, and ``Hide No id rows`` leaves those rows out of
+  the list of errors.
+- A video frame that cannot be read is tried again on a newly opened video, and
+  then by reading forward, before it is drawn as an error.
 
 Segmentation changes
 --------------------
