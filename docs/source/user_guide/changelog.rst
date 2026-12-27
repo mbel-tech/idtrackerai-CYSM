@@ -59,6 +59,11 @@ Validator changes
   of errors, backed by a new ``ListOfBlobs.remove_identity()``.
 - ``Swap?`` rows in the list of errors where two identities seem exchanged, with
   ``Swap IDs...`` to exchange them over a range of frames.
+- ``Ping-pong`` rows where an identity flips back and forth, with
+  ``Set ping-pong to miss ID``, which looks at the picture to remove only the
+  positions with no animal under them. ``Setup background...`` makes the
+  background it compares with from several videos of the same setup, and
+  ``Flag unambiguous`` can use it too (``Check picture``).
 
 Segmentation changes
 --------------------
