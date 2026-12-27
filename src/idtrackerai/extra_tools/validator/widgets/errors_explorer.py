@@ -1,16 +1,19 @@
 import logging
 import warnings
 
+import cv2
 import numpy as np
 from qtpy.QtCore import Qt, Signal  # type: ignore[reportPrivateImportUsage]
 from qtpy.QtGui import QKeyEvent
 from qtpy.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QProgressDialog,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -21,11 +24,22 @@ from qtpy.QtWidgets import (
 )
 from superqt import QToggleSwitch
 
+from pathlib import Path
+
 from idtrackerai import ListOfBlobs, Session
 from idtrackerai.GUI_tools import get_icon, key_event_modifier
 
 from .cleanup import away_spans
-from .gaps import find_gap_anchors, gap_is_unambiguous
+from .gaps import find_gap_anchors, gap_is_unambiguous, interpolate_gap
+from .picture_check import (
+    RADIUS_IN_BODY_LENGTHS,
+    TANK_BACKGROUND,
+    FrameReader,
+    PictureCheck,
+    background_of,
+    build_background,
+)
+from .pingpong import Episode, find_pingpong, spans_to_blank
 from .swaps import find_swaps
 
 FLAG_COLUMN = 4
@@ -180,6 +194,14 @@ class ErrorsExplorer(QWidget):
         )
         self.interpolate_flagged_btn.clicked.connect(self.interpolate_flagged)
         flag_row.addWidget(self.interpolate_flagged_btn)
+        self.check_picture = QCheckBox("Check picture")
+        self.check_picture.setChecked(True)
+        self.check_picture.setToolTip(
+            "Flag a gap only if the picture shows an animal on the straight"
+            " line across it. The picture is compared with the background of"
+            " the setup. It takes a few frames of video for each gap."
+        )
+        flag_row.addWidget(self.check_picture)
         flag_row.addStretch()
 
         swap_row = QHBoxLayout()
@@ -242,6 +264,42 @@ class ErrorsExplorer(QWidget):
         missing_row.addWidget(self.max_duplication)
         missing_row.addStretch()
 
+        pingpong_row = QHBoxLayout()
+        pingpong_row.addWidget(QLabel("Ping-pong"))
+        self.pingpong_speed = QSpinBox()
+        self.pingpong_speed.setRange(0, 9999)
+        self.pingpong_speed.setPrefix("over ")
+        self.pingpong_speed.setSuffix(" px per frame")
+        self.pingpong_speed.setSpecialValueText("disabled")
+        self.pingpong_speed.setToolTip(
+            "List as Ping-pong the places where an identity makes three or"
+            " more jumps faster than this, each within 50 frames of the next."
+            " It starts at half a body length per frame."
+        )
+        self.pingpong_speed.valueChanged.connect(self.update_list_of_errors)
+        pingpong_row.addWidget(self.pingpong_speed)
+        self.pingpong_to_missing_btn = QPushButton("Set ping-pong to miss ID")
+        self.pingpong_to_missing_btn.setToolTip(
+            "For every Ping-pong in the list, remove the positions where the"
+            " picture shows no animal. If the identity was flipping between"
+            " two real animals, or there is no background to compare with,"
+            " remove it from the first jump to the last. Ctrl+Z undoes all of"
+            " them at once."
+        )
+        self.pingpong_to_missing_btn.clicked.connect(self.pingpong_to_missing)
+        pingpong_row.addWidget(self.pingpong_to_missing_btn)
+        self.setup_background_btn = QPushButton("Setup background...")
+        self.setup_background_btn.setToolTip(
+            "Make the background of the setup from several videos recorded"
+            " with the same camera and arena. An animal that does not move in"
+            " one video is somewhere else in the others, so it does not end up"
+            f" in the background. Saved as {TANK_BACKGROUND} in the session"
+            " folder."
+        )
+        self.setup_background_btn.clicked.connect(self.make_setup_background)
+        pingpong_row.addWidget(self.setup_background_btn)
+        pingpong_row.addStretch()
+
         self.missing_summary = QLabel()
         self.missing_summary.setWordWrap(True)
 
@@ -274,6 +332,7 @@ class ErrorsExplorer(QWidget):
         layout.addLayout(flag_row)
         layout.addWidget(self.flag_summary)
         layout.addLayout(missing_row)
+        layout.addLayout(pingpong_row)
         layout.addLayout(swap_row)
         layout.addWidget(self.missing_summary)
         self.setLayout(layout)
@@ -286,6 +345,9 @@ class ErrorsExplorer(QWidget):
         self.in_tracking_interval: np.ndarray
         self.session: Session | None = None
         self.dismissed_swaps: set[tuple[int, int, int]] = set()
+        self.pingpong_episodes: dict[tuple[int, int], Episode] = {}
+        self._picture: PictureCheck | None = None
+        self._picture_ready = False
 
     def cell_clicked(self, row: int, col: int):
         if row < 0 or col < 0:
@@ -303,6 +365,9 @@ class ErrorsExplorer(QWidget):
                 where = self.trajectories[start - 1 : start + length + 1, identity - 1]
             else:
                 where = self.trajectories[start : start + length + 1, identity - 1]
+        elif kind == "Ping-pong":
+            where = self.trajectories[max(0, start - 1) : start + length, identity - 1]
+            where = where[~np.isnan(where[:, 0])]
         elif kind == "Swap?":
             pair = [identity - 1, self.swap_partner(row) - 1]
             where = self.trajectories[max(0, start - 1) : start + 1, pair]
@@ -335,6 +400,12 @@ class ErrorsExplorer(QWidget):
         tracking_intervals: list[list[int]] | None,
         session: Session | None = None,
     ):
+        if session is not self.session:
+            self.forget_picture()
+            body_length = getattr(session, "median_body_length", None)
+            self.pingpong_speed.blockSignals(True)
+            self.pingpong_speed.setValue(round(0.5 * body_length) if body_length else 0)
+            self.pingpong_speed.blockSignals(False)
         self.session = session
         self.trajectories = traj
         self.unidentified = unidentified
@@ -421,6 +492,7 @@ class ErrorsExplorer(QWidget):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
         self.list_swaps()
+        self.list_pingpong()
         for error_kind, errors_for_id in self.getErrors().items():
             for identity, starts, lengths in errors_for_id:
                 for start, length in zip(starts, lengths):
@@ -462,6 +534,179 @@ class ErrorsExplorer(QWidget):
             self.table.setItem(0, 2, CustomTableWidgetItem(start))
             self.table.setItem(0, 3, CustomTableWidgetItem(length))
             self.table.setItem(0, FLAG_COLUMN, self.make_flag_item("Swap?"))
+
+    def list_pingpong(self) -> None:
+        """Adds a row for each ping-pong episode, from its first jump to its last."""
+        self.pingpong_episodes = {}
+        if self.pingpong_speed.value() == 0:
+            return
+        for episode in find_pingpong(self.trajectories, self.pingpong_speed.value()):
+            if not self.keep_error(episode.identity, episode.length):
+                continue
+            self.pingpong_episodes[episode.identity, episode.start] = episode
+            self.table.insertRow(0)
+            self.table.setItem(0, 0, CustomTableWidgetItem("Ping-pong"))
+            self.table.setItem(0, 1, CustomTableWidgetItem(episode.identity))
+            self.table.setItem(0, 2, CustomTableWidgetItem(episode.start))
+            self.table.setItem(0, 3, CustomTableWidgetItem(episode.length))
+            self.table.setItem(0, FLAG_COLUMN, self.make_flag_item("Ping-pong"))
+
+    def forget_picture(self) -> None:
+        self._picture = None
+        self._picture_ready = False
+
+    def picture(self) -> PictureCheck | None:
+        """What compares the video with a background. None if that cannot be done."""
+        if self._picture_ready:
+            return self._picture
+        self._picture_ready = True
+        session = self.session
+        body_length = getattr(session, "median_body_length", None)
+        if session is None or not body_length:
+            return None
+        background, source = background_of(session)
+        if background is None:
+            return None
+        if background.shape != (session.height, session.width):
+            logging.warning(f"The {source} does not have the size of the video")
+            return None
+        self._picture = PictureCheck(
+            background,
+            FrameReader(session.video_paths),
+            RADIUS_IN_BODY_LENGTHS * body_length,
+            session.ROI_mask,
+            source=source,
+        )
+        self._picture.learn_side(self.steady_positions())
+        logging.info(
+            f"Comparing the picture with the {source}; animals are"
+            f" {'darker' if self._picture.darker else 'lighter or both'}"
+        )
+        return self._picture
+
+    def steady_positions(self, wanted: int = 12) -> list[tuple[int, float, float]]:
+        """Positions `(frame, x, y)` of identities that are moving normally."""
+        speed = self.pingpong_speed.value() or np.inf
+        steps = np.linalg.norm(np.diff(self.trajectories, axis=0), axis=2)
+        rng = np.random.default_rng(0)
+        found: list[tuple[int, float, float]] = []
+        n_frames, n_animals = steps.shape
+        if n_frames <= 20:
+            return found
+        for _ in range(50 * wanted):
+            frame = int(rng.integers(10, n_frames - 10))
+            animal = int(rng.integers(n_animals))
+            around = steps[frame - 10 : frame + 10, animal]
+            if not np.isnan(around).any() and around.max() < speed / 2:
+                found.append((frame, *self.trajectories[frame, animal]))
+                if len(found) == wanted:
+                    break
+        return found
+
+    def progress_dialog(self, text: str, steps: int) -> QProgressDialog:
+        progress = QProgressDialog(text, "Cancel", 0, steps, self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(500)
+        return progress
+
+    def pingpong_to_missing(self) -> None:
+        """Sets as missing the wrong positions of every listed Ping-pong.
+
+        While an identity is duplicated the trajectories hold whichever of its
+        positions came last, so it flips between its two blobs. The stays seen
+        in the trajectories are then only half of the story, and the picture is
+        not asked: the identity goes from both blobs, first jump to last.
+        """
+        rows = self.rows_of("Ping-pong")
+        episodes = [
+            self.pingpong_episodes[identity, start] for identity, start, _ in rows
+        ]
+        if not episodes:
+            self.missing_summary.setText("No ping-pong in the list")
+            return
+        threshold = self.pingpong_speed.value()
+        picture = self.picture()
+
+        def has_animal(identity: int, first: int, last: int) -> bool:
+            assert picture is not None
+            return picture.identity_is_on_animal(
+                self.trajectories, identity, first, last
+            )
+
+        spans: list[tuple[int, int, int]] = []
+        n_by_picture = n_duplicated = 0
+        progress = self.progress_dialog("Looking at the picture...", len(episodes))
+        try:
+            for count, episode in enumerate(episodes):
+                progress.setValue(count)
+                if progress.wasCanceled():
+                    self.missing_summary.setText("Cancelled, nothing was changed")
+                    return
+                duplicated = self.touches_duplicate(
+                    episode.identity, episode.start, episode.length
+                )
+                blank, by_picture = spans_to_blank(
+                    episode,
+                    self.trajectories,
+                    threshold,
+                    None if picture is None or duplicated else has_animal,
+                )
+                spans += blank
+                n_by_picture += by_picture
+                n_duplicated += duplicated
+        except (RuntimeError, ValueError, OSError, cv2.error) as exc:
+            self.missing_summary.setText(f"The video could not be read: {exc}")
+            return
+        finally:
+            progress.close()
+        n_whole = len(episodes) - n_by_picture - n_duplicated
+        self.set_missing.emit(spans, f"Set {len(episodes)} ping-pong to miss ID")
+        # The signal rebuilds the list, which clears the summary, so set it last.
+        self.missing_summary.setText(
+            f"{len(episodes)} ping-pong: {n_by_picture} by the picture,"
+            f" {n_whole} whole, {n_duplicated} whole with a duplication;"
+            f" {sum(span[2] for span in spans)} frames set to miss ID"
+            f" ({picture.source if picture else 'no background'})."
+            " Ctrl+Z undoes them"
+        )
+
+    def make_setup_background(self) -> None:
+        """Builds the background of the setup from videos chosen by the user."""
+        if self.session is None:
+            return
+        folder = self.session.video_paths[0].parent
+        names, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Videos of the same setup (camera and arena not moved)",
+            str(folder),
+            "Videos (*.mp4 *.avi *.mov *.mkv *.mpg *.mpeg);;All files (*)",
+        )
+        if not names:
+            return
+        progress = self.progress_dialog("Reading the videos...", len(names))
+        progress.setValue(0)
+        try:
+            background = build_background(
+                [Path(name) for name in names], progress=progress.setValue
+            )
+        except (OSError, ValueError, cv2.error) as exc:
+            self.missing_summary.setText(f"No background was made: {exc}")
+            return
+        finally:
+            progress.close()
+        if background.shape != (self.session.height, self.session.width):
+            self.missing_summary.setText(
+                "No background was made: those videos do not have the size of"
+                " this one"
+            )
+            return
+        target = self.session.session_folder / TANK_BACKGROUND
+        cv2.imencode(".png", background)[1].tofile(target)
+        self.forget_picture()
+        self.missing_summary.setText(
+            f"Background of the setup made from {len(names)} videos: {target}"
+        )
+        logging.info(f"Background of the setup saved at {target}")
 
     def swap_partner(self, row: int) -> int:
         """The second identity of a Swap? row; the first is in the usual place."""
@@ -547,22 +792,57 @@ class ErrorsExplorer(QWidget):
         also what "Interpolate all flagged" will draw.
         """
         threshold = self.vicinity_threshold.value()
-        n_flagged = n_gaps = 0
-        for row in range(self.table.rowCount()):
-            gap = self.miss_id_gap(row)
-            if gap is None:
-                continue
-            n_gaps += 1
-            identity, start, length = gap
-            if gap_is_unambiguous(
-                self.trajectories, identity - 1, start, length, threshold
-            ):
+        picture = self.picture() if self.check_picture.isChecked() else None
+        n_flagged = n_gaps = n_empty = 0
+        progress = self.progress_dialog(
+            "Looking at the picture...", self.table.rowCount()
+        )
+        if picture is None:
+            progress.cancel()
+        try:
+            for row in range(self.table.rowCount()):
+                gap = self.miss_id_gap(row)
+                if gap is None:
+                    continue
+                n_gaps += 1
+                identity, start, length = gap
+                if not gap_is_unambiguous(
+                    self.trajectories, identity - 1, start, length, threshold
+                ):
+                    continue
+                if picture is not None:
+                    progress.setValue(row)
+                    if progress.wasCanceled():
+                        break
+                    line = interpolate_gap(
+                        self.trajectories, identity - 1, start, length
+                    )
+                    if line is not None and not picture.line_is_on_animal(
+                        range(start, start + length),
+                        line,
+                        np.delete(self.trajectories, identity - 1, axis=1),
+                    ):
+                        n_empty += 1
+                        continue
                 self.table.item(row, FLAG_COLUMN).setCheckState(Qt.CheckState.Checked)
                 n_flagged += 1
-        self.flag_summary.setText(
+        except (RuntimeError, ValueError, OSError, cv2.error) as exc:
+            self.flag_summary.setText(f"The video could not be read: {exc}")
+            return
+        finally:
+            progress.close()
+        summary = (
             f"Flagged {n_flagged} of {n_gaps} Miss id gaps"
             f" (no other animal within {threshold} px)"
         )
+        if picture is not None:
+            summary += (
+                f"; left {n_empty} where the picture shows no animal on the line"
+                f" ({picture.source})"
+            )
+        elif self.check_picture.isChecked():
+            summary += "; the picture was not checked: no background"
+        self.flag_summary.setText(summary)
         logging.info(f"Flagged {n_flagged} unambiguous Miss id gaps ({threshold} px)")
 
     def flagged_gaps(self) -> list[tuple[int, int, int]]:
