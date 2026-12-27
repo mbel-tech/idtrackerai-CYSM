@@ -67,6 +67,10 @@ Validator changes
 - ``Shift+R`` in the interpolator removes the identity from the gap to the
   current frame as one edit, and ``Hide No id rows`` leaves those rows out of
   the list of errors.
+- The list of errors shows one type at a time, with a button and a count for
+  each, and only the tools of that type. The buttons of :kbd:`R` and
+  :kbd:`Shift+R` are under the video, and the second one says which frames it
+  will remove.
 - A video frame that cannot be read is tried again on a newly opened video, and
   then by reading forward, before it is drawn as an error.
 

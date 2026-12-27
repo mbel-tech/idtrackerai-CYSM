@@ -145,6 +145,18 @@ Upstream reports four kinds of error and shows all of them. On a long recording
 that is a list nobody can work through. Three filters narrow it, and none of
 them changes the data — they are display filters.
 
+### One type of error at a time
+
+The buttons over the list say how many errors of each type there are. Pressing
+one lists only that type and shows its tools under the list: first what acts on
+all the errors of the type, then what acts on the selected one. **Next [N]**
+stays inside the type. With **All**, the tools are those of the selected row.
+Changing the type only hides rows, so the flags are kept.
+
+**Filters** opens Min duration, Filter pair, Hide No id rows, Autoselect first
+error and Respect tracking intervals. It reads *Filters (on)* while one of the
+first three leaves errors out. The counts are of what the filters let through.
+
 ### Presence intervals
 
 **Says when each animal is actually in the video.** An animal that enters the
@@ -186,7 +198,7 @@ so stepping through the list does not need the mouse.
 
 ### Hide No id rows
 
-A checkbox under the list. No id rows are blobs that have no identity; most of
+A checkbox in Filters. No id rows are blobs that have no identity; most of
 them need nothing done, and they can be most of the list. Ticked, they are left
 out; the other rows are not touched. It is off when the Validator opens.
 
@@ -361,9 +373,11 @@ over hundreds:
 **Shift+R removes from the gap to here.** The positions next to a gap are often
 the wrong ones that made it. With **R** they go one frame per key press; in the
 logs of real use, four edits in five were one of those. Go to the last frame to
-remove, before or after the gap, and press **Shift+R** (or the button): the
-identity is removed from every frame between the gap and the current frame,
-the current one included. It is one edit, so one Ctrl+Z brings it all back.
+remove, before or after the gap, and press **Shift+R** or the button under the
+video, which says which identity and frames it will remove. The identity is
+removed from every frame between the gap and the current frame, the current one
+included. It is one edit, so one Ctrl+Z brings it all back. **Remove centroid
+[R]** is next to it. Both work only while the interpolator is in use.
 
 **I** starts an interpolation without going through the double-click dialog:
 for the error selected in the list if there is one, otherwise for the selected
