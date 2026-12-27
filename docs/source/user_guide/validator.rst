@@ -169,7 +169,9 @@ Contains all errors in the current session classified into four types:
 - ``Jump`` The speed of the animal with identity ``Id`` is suspiciously large.
 - ``Dupl`` (Duplicated) There are more than one centroid with the same identity.
 
-``Jump`` type errors are triggered when an animal moves faster than the mean value (of all speed values in the session) plus :math:`x` times the standard deviation. This threshold :math:`x` can be modified by the user in the *"Jumps threshold"* slider.
+The buttons over the list show how many errors of each type there are. Pressing one lists only that type and shows its tools under the list, first those for all of its errors and then those for the selected one. With *"All"*, the tools are those of the selected row. *"Filters"* holds the other ways to choose what is listed.
+
+``Jump`` type errors are triggered when an animal moves faster than the mean value (of all speed values in the session) plus :math:`x` times the standard deviation. This threshold :math:`x` can be modified by the user in the *"Threshold"* box of the ``Jump`` tools.
 
 Clicking an error will make video player focus on it and, if the clicked error is of type ``Miss id`` or ``Jump``, the :ref:`interpolator` will activate. As some ``Jumps`` errors are not real errors, already user interpolated jumps (even if they still are over the threshold) will no longer appear as errors. User can reset the list of user accepted jumps by clicking *"Reset"*.
 

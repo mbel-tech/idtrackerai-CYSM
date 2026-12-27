@@ -59,6 +59,7 @@ from .widgets import (
     paintBlobs,
     paintTrails,
 )
+from .widgets.errors_explorer import ERROR_TYPES
 
 SELECT_POINT_DIST = 300
 
@@ -527,10 +528,19 @@ class ValidationGUI(GUIBase):
         )
 
         left_splitter = QVBoxLayout()
-        left_splitter.addWidget(self.errorsExplorer)
-        left_splitter.addWidget(self.respect_tracking_intervals)
-        left_splitter.addWidget(QHLine())
+        left_splitter.addWidget(self.errorsExplorer, stretch=1)
+        self.errorsExplorer.filters_layout.addRow(self.respect_tracking_intervals)
         left_splitter.addWidget(self.interpolator)
+        self.errorsExplorer.tools_changed.connect(self.show_interpolator)
+        self.interpolator.enabled_changed.connect(self.show_interpolator)
+        self.show_interpolator()
+
+        current_frame_row = QHBoxLayout()
+        current_frame_row.addStretch()
+        current_frame_row.addWidget(self.interpolator.remove_centroid_btn)
+        current_frame_row.addWidget(self.interpolator.remove_to_here_btn)
+        current_frame_row.addStretch()
+        self.video_player.layout().addLayout(current_frame_row)
 
         splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.video_player.layout().setContentsMargins(8, 0, 8, 0)
@@ -864,6 +874,15 @@ class ValidationGUI(GUIBase):
             )
             return
         self.open_session(paths[0])
+
+    def show_interpolator(self, *_) -> None:
+        """Shows the interpolator with the errors it is for, or while it is used."""
+        kind = self.errorsExplorer.tools_type
+        is_for_kind = kind in ("Jump", "Miss id")
+        self.interpolator.setVisible(is_for_kind or self.interpolator.isEnabled())
+        self.interpolator.setTitle(
+            f"This {ERROR_TYPES[kind][1]}" if is_for_kind else "Interpolator"
+        )
 
     def go_to_error(
         self, kind: str, start: int, length: int, where: np.ndarray, identity: int
@@ -1489,8 +1508,7 @@ class ValidationGUI(GUIBase):
             else target_id
         )
         self.undo_manager.push_frames(
-            f"Merge identities {sorted(identities_to_merge)} in"
-            f" {len(merges)} frame(s)",
+            f"Merge identities {sorted(identities_to_merge)} in {len(merges)} frame(s)",
             [frame for frame, _ in merges],
         )
         for frame, indices in merges:
