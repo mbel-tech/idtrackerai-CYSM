@@ -7,14 +7,19 @@ from qtpy.QtCore import Qt, Signal  # type: ignore[reportPrivateImportUsage]
 from qtpy.QtGui import QKeyEvent
 from qtpy.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QCheckBox,
     QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
     QProgressDialog,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -44,6 +49,28 @@ from .swaps import find_swaps
 
 FLAG_COLUMN = 4
 PARTNER_ROLE = Qt.ItemDataRole.UserRole + 1
+ALL = "All"
+ERROR_TYPES = {
+    "Dupl": ("duplicates", "duplicate", "One ID is on two animals in the same frame."),
+    "Ping-pong": (
+        "ping-pongs",
+        "ping-pong",
+        "The ID flips back and forth between two places.",
+    ),
+    "Jump": ("jumps", "jump", "The ID lands far away from one frame to the next."),
+    "Miss id": ("missing IDs", "missing ID", "The ID has no position in these frames."),
+    "Swap?": (
+        "possible swaps",
+        "possible swap",
+        "Two IDs may have changed places here.",
+    ),
+    "No id": (
+        "blobs with no ID",
+        "blob with no ID",
+        "An outline without an ID. Most need nothing done.",
+    ),
+}
+"""Plural, singular and meaning of each type, in the order to solve them."""
 
 
 class CustomTableWidget(QTableWidget):
@@ -56,6 +83,27 @@ class CustomTableWidget(QTableWidget):
         event = key_event_modifier(e)
         if event is not None:
             super().keyReleaseEvent(event)
+
+
+class SummaryLabel(QLabel):
+    """Tells what a button did. It takes no room while it is empty."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWordWrap(True)
+        self.hide()
+
+    def setText(self, a0: str | None) -> None:
+        super().setText(a0)
+        self.setHidden(not a0)
+
+
+def row_of(*widgets: QWidget) -> QHBoxLayout:
+    row = QHBoxLayout()
+    for widget in widgets:
+        row.addWidget(widget)
+    row.addStretch()
+    return row
 
 
 class CustomTableWidgetItem(QTableWidgetItem):
@@ -81,6 +129,8 @@ class ErrorsExplorer(QWidget):
     # list of (identity, start, length) and the description of the edit
     swap_range = Signal(int, int, int, int)
     # identity a, identity b, first frame, last frame (included)
+    tools_changed = Signal(str)
+    # type of error whose tools are shown, empty for none
 
     def __init__(self):
         super().__init__()
@@ -105,10 +155,10 @@ class ErrorsExplorer(QWidget):
         self.table.setSortingEnabled(True)
         self.table.currentCellChanged.connect(self.cell_clicked)
         self.table.cellDoubleClicked.connect(self.cell_clicked)
+        self.table.currentCellChanged.connect(self.follow_selected_row)
+        # Rows are hidden by position, and sorting moves the errors
+        self.table.model().layoutChanged.connect(self.hide_other_types)
 
-        long_jumps_row = QHBoxLayout()
-
-        long_jumps_row.addWidget(QLabel("Min duration"))
         self.min_duration = QSpinBox()
         self.min_duration.setValue(0)
         self.min_duration.setSuffix(" frames")
@@ -118,19 +168,15 @@ class ErrorsExplorer(QWidget):
             " is usually not worth a correction."
         )
         self.min_duration.valueChanged.connect(self.update_list_of_errors)
-        long_jumps_row.addWidget(self.min_duration)
-        long_jumps_row.addSpacing(20)
 
-        self.jumps_th_label = QToggleSwitch("Jumps threshold")
+        self.jumps_th_label = QToggleSwitch("Threshold")
         self.jumps_th_label.setChecked(True)
-        long_jumps_row.addWidget(self.jumps_th_label)
         self.jumps_th = QSpinBox()
         self.jumps_th.setValue(10)
         self.jumps_th.setSpecialValueText("disabled")
         self.jumps_th.setSuffix(" std")
         self.jumps_th.setPrefix("avg + ")
         self.jumps_th.valueChanged.connect(self.update_list_of_errors)
-        long_jumps_row.addWidget(self.jumps_th)
         self.reset_jumps = QToolButton()
         self.reset_jumps.setText("Reset")
         self.reset_jumps.clicked.connect(lambda: self.non_accepted_jumps.fill(True))
@@ -138,9 +184,7 @@ class ErrorsExplorer(QWidget):
         self.jumps_th_label.toggled.connect(self.update_list_of_errors)
         self.jumps_th_label.toggled.connect(self.jumps_th.setEnabled)
         self.jumps_th_label.toggled.connect(self.reset_jumps.setEnabled)
-        long_jumps_row.addWidget(self.reset_jumps)
 
-        pair_row = QHBoxLayout()
         self.filter_pair_btn = QCheckBox("Filter pair")
         self.filter_pair_btn.setToolTip(
             "Show only errors belonging to these two identities. Two animals"
@@ -148,25 +192,19 @@ class ErrorsExplorer(QWidget):
             "\n\nThis also hides every No-id error, which carries no identity."
         )
         self.filter_pair_btn.stateChanged.connect(self.update_list_of_errors)
-        pair_row.addWidget(self.filter_pair_btn)
 
         self.id_1 = QSpinBox()
         self.id_1.setPrefix("ID ")
         self.id_1.setMinimum(1)
         self.id_1.setValue(1)
         self.id_1.valueChanged.connect(self.update_list_of_errors)
-        pair_row.addWidget(self.id_1)
 
         self.id_2 = QSpinBox()
         self.id_2.setPrefix("ID ")
         self.id_2.setMinimum(1)
         self.id_2.setValue(2)
         self.id_2.valueChanged.connect(self.update_list_of_errors)
-        pair_row.addWidget(self.id_2)
-        pair_row.addStretch()
 
-        flag_row = QHBoxLayout()
-        flag_row.addWidget(QLabel("Vicinity"))
         self.vicinity_threshold = QSpinBox()
         self.vicinity_threshold.setRange(1, 9999)
         self.vicinity_threshold.setValue(50)
@@ -175,7 +213,6 @@ class ErrorsExplorer(QWidget):
             "A gap counts as unambiguous when no other animal comes closer than"
             " this to the straight line across it, in any frame of the gap."
         )
-        flag_row.addWidget(self.vicinity_threshold)
 
         self.flag_unambiguous_btn = QPushButton("Flag unambiguous")
         self.flag_unambiguous_btn.setToolTip(
@@ -184,7 +221,6 @@ class ErrorsExplorer(QWidget):
             " flags are lost whenever the list of errors is rebuilt."
         )
         self.flag_unambiguous_btn.clicked.connect(self.flag_unambiguous_gaps)
-        flag_row.addWidget(self.flag_unambiguous_btn)
 
         self.interpolate_flagged_btn = QPushButton("Interpolate all flagged")
         self.interpolate_flagged_btn.setToolTip(
@@ -193,7 +229,6 @@ class ErrorsExplorer(QWidget):
             " undoes all of them at once."
         )
         self.interpolate_flagged_btn.clicked.connect(self.interpolate_flagged)
-        flag_row.addWidget(self.interpolate_flagged_btn)
         self.check_picture = QCheckBox("Check picture")
         self.check_picture.setChecked(True)
         self.check_picture.setToolTip(
@@ -201,11 +236,7 @@ class ErrorsExplorer(QWidget):
             " line across it. The picture is compared with the background of"
             " the setup. It takes a few frames of video for each gap."
         )
-        flag_row.addWidget(self.check_picture)
-        flag_row.addStretch()
 
-        swap_row = QHBoxLayout()
-        swap_row.addWidget(QLabel("Possible swaps"))
         self.min_swap = QSpinBox()
         self.min_swap.setRange(0, 9999)
         self.min_swap.setValue(40)
@@ -218,26 +249,21 @@ class ErrorsExplorer(QWidget):
             " Swaps of animals on top of each other cannot be seen this way."
         )
         self.min_swap.valueChanged.connect(self.update_list_of_errors)
-        swap_row.addWidget(self.min_swap)
         self.swap_btn = QPushButton("Swap IDs...")
         self.swap_btn.setToolTip(
             "Exchange the two identities of the selected Swap? row, from its"
             " start to a frame that you can change. Ctrl+Z undoes it."
         )
         self.swap_btn.clicked.connect(self.swap_selected)
-        swap_row.addWidget(self.swap_btn)
         self.not_a_swap_btn = QPushButton("Not a swap")
         self.not_a_swap_btn.setToolTip(
             "Take the selected Swap? row off the list until the session is"
             " opened again."
         )
         self.not_a_swap_btn.clicked.connect(self.dismiss_selected_swap)
-        swap_row.addWidget(self.not_a_swap_btn)
-        swap_row.addStretch()
 
-        self.flag_summary = QLabel()
+        self.flag_summary = SummaryLabel()
 
-        missing_row = QHBoxLayout()
         self.jumps_to_missing_btn = QPushButton("Set jump to miss ID")
         self.jumps_to_missing_btn.setToolTip(
             "For every Jump in the list, remove the positions of that identity"
@@ -245,7 +271,6 @@ class ErrorsExplorer(QWidget):
             " was right before the jump. Jumps with no return stay in the list. Ctrl+Z undoes all of them at once."
         )
         self.jumps_to_missing_btn.clicked.connect(self.jumps_to_missing)
-        missing_row.addWidget(self.jumps_to_missing_btn)
 
         self.duplicates_to_missing_btn = QPushButton("Set duplicates to miss ID")
         self.duplicates_to_missing_btn.setToolTip(
@@ -254,18 +279,13 @@ class ErrorsExplorer(QWidget):
             " once."
         )
         self.duplicates_to_missing_btn.clicked.connect(self.duplicates_to_missing)
-        missing_row.addWidget(self.duplicates_to_missing_btn)
         self.max_duplication = QSpinBox()
         self.max_duplication.setRange(0, 99999)
         self.max_duplication.setValue(10)
         self.max_duplication.setPrefix("longer than ")
         self.max_duplication.setSuffix(" frames")
         self.max_duplication.setToolTip(self.duplicates_to_missing_btn.toolTip())
-        missing_row.addWidget(self.max_duplication)
-        missing_row.addStretch()
 
-        pingpong_row = QHBoxLayout()
-        pingpong_row.addWidget(QLabel("Ping-pong"))
         self.pingpong_speed = QSpinBox()
         self.pingpong_speed.setRange(0, 9999)
         self.pingpong_speed.setPrefix("over ")
@@ -277,7 +297,6 @@ class ErrorsExplorer(QWidget):
             " It starts at half a body length per frame."
         )
         self.pingpong_speed.valueChanged.connect(self.update_list_of_errors)
-        pingpong_row.addWidget(self.pingpong_speed)
         self.pingpong_to_missing_btn = QPushButton("Set ping-pong to miss ID")
         self.pingpong_to_missing_btn.setToolTip(
             "For every Ping-pong in the list, remove the positions where the"
@@ -287,7 +306,6 @@ class ErrorsExplorer(QWidget):
             " them at once."
         )
         self.pingpong_to_missing_btn.clicked.connect(self.pingpong_to_missing)
-        pingpong_row.addWidget(self.pingpong_to_missing_btn)
         self.setup_background_btn = QPushButton("Setup background...")
         self.setup_background_btn.setToolTip(
             "Make the background of the setup from several videos recorded"
@@ -297,11 +315,12 @@ class ErrorsExplorer(QWidget):
             " folder."
         )
         self.setup_background_btn.clicked.connect(self.make_setup_background)
-        pingpong_row.addWidget(self.setup_background_btn)
-        pingpong_row.addStretch()
+        # "Check picture" compares with the same background
+        self.gap_background_btn = QPushButton(self.setup_background_btn.text())
+        self.gap_background_btn.setToolTip(self.setup_background_btn.toolTip())
+        self.gap_background_btn.clicked.connect(self.make_setup_background)
 
-        self.missing_summary = QLabel()
-        self.missing_summary.setWordWrap(True)
+        self.missing_summary = SummaryLabel()
 
         self.autoselect_errors = QCheckBox("Autoselect first error")
         self.hide_no_id = QCheckBox("Hide No id rows")
@@ -311,9 +330,9 @@ class ErrorsExplorer(QWidget):
         )
         self.hide_no_id.toggled.connect(self.update_list_of_errors)
 
+        self.shown_type = ALL
+        self.tools_type = ""
         layout = QVBoxLayout()
-        left_widget = QWidget()
-        left_widget.setLayout(layout)
         errors_header = QHBoxLayout()
         self.update_btn = QToolButton()
         self.update_btn.setIcon(get_icon("refresh"))
@@ -331,16 +350,18 @@ class ErrorsExplorer(QWidget):
         errors_header.addWidget(self.update_btn)
         errors_header.addWidget(self.next_error_btn)
         layout.addLayout(errors_header)
-        layout.addWidget(self.autoselect_errors)
-        layout.addWidget(self.hide_no_id)
-        layout.addWidget(self.table)
-        layout.addLayout(long_jumps_row)
-        layout.addLayout(pair_row)
-        layout.addLayout(flag_row)
+        layout.addLayout(self.make_type_buttons())
+        layout.addWidget(self.make_filters())
+        layout.addWidget(self.table, stretch=1)
+        self.pick_a_row_hint = QLabel(
+            "Select a row to see the tools for that type of error."
+        )
+        layout.addWidget(self.pick_a_row_hint)
+        self.fix_boxes = self.make_fix_boxes()
+        for box in self.fix_boxes.values():
+            layout.addWidget(box)
+            box.hide()
         layout.addWidget(self.flag_summary)
-        layout.addLayout(missing_row)
-        layout.addLayout(pingpong_row)
-        layout.addLayout(swap_row)
         layout.addWidget(self.missing_summary)
         self.setLayout(layout)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -355,6 +376,174 @@ class ErrorsExplorer(QWidget):
         self.pingpong_episodes: dict[tuple[int, int], Episode] = {}
         self._picture: PictureCheck | None = None
         self._picture_ready = False
+
+    def make_type_buttons(self) -> QGridLayout:
+        """A button for each type of error, with how many there are."""
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        group = QButtonGroup(self)
+        self.type_buttons: dict[str, QPushButton] = {}
+        for index, kind in enumerate((ALL, *ERROR_TYPES)):
+            button = QPushButton(kind)
+            button.setCheckable(True)
+            button.setChecked(kind == ALL)
+            # All of the same width, and the keys stay with the list and the video
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            button.setMinimumWidth(80)
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            button.setToolTip(
+                "Show every error"
+                if kind == ALL
+                else f"{ERROR_TYPES[kind][2]}\n\nShow only these errors and their tools."
+            )
+            button.clicked.connect(lambda _, kind=kind: self.show_type(kind))
+            group.addButton(button)
+            grid.addWidget(button, index // 4, index % 4)
+            self.type_buttons[kind] = button
+
+        self.filters_btn = QToolButton()
+        self.filters_btn.setText("Filters")
+        self.filters_btn.setCheckable(True)
+        self.filters_btn.setArrowType(Qt.ArrowType.RightArrow)
+        self.filters_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.filters_btn.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.filters_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.filters_btn.setToolTip("More ways to choose what is listed")
+        self.filters_btn.toggled.connect(self.open_filters)
+        grid.addWidget(self.filters_btn, 1, 3)
+        for column in range(4):
+            grid.setColumnStretch(column, 1)
+        return grid
+
+    def make_filters(self) -> QWidget:
+        self.filters_box = QWidget()
+        self.filters_layout = QFormLayout(self.filters_box)
+        self.filters_layout.setContentsMargins(8, 0, 0, 0)
+        self.filters_layout.addRow("Min duration", row_of(self.min_duration))
+        self.filters_layout.addRow(self.filter_pair_btn, row_of(self.id_1, self.id_2))
+        self.filters_layout.addRow(self.hide_no_id)
+        self.filters_layout.addRow(self.autoselect_errors)
+        self.filters_box.hide()
+        return self.filters_box
+
+    def make_fix_boxes(self) -> dict[str, QWidget]:
+        """The tools of each type: for all of its errors and for the selected one.
+
+        The second part is missing for the Jump and Miss id errors, whose tool
+        for the selected error is the interpolator.
+        """
+        tools_for_all = {
+            "Dupl": [row_of(self.duplicates_to_missing_btn, self.max_duplication)],
+            "Ping-pong": [
+                row_of(QLabel("List"), self.pingpong_speed),
+                row_of(self.pingpong_to_missing_btn, self.setup_background_btn),
+            ],
+            "Jump": [
+                row_of(self.jumps_th_label, self.jumps_th, self.reset_jumps),
+                row_of(self.jumps_to_missing_btn),
+            ],
+            "Miss id": [
+                row_of(QLabel("Vicinity"), self.vicinity_threshold),
+                row_of(self.check_picture, self.gap_background_btn),
+                row_of(self.flag_unambiguous_btn, self.interpolate_flagged_btn),
+            ],
+            "Swap?": [row_of(QLabel("List swaps"), self.min_swap)],
+            "No id": [],
+        }
+        change_id = "Double-click the wrong animal to change its ID."
+        tools_for_one = {
+            "Dupl": row_of(QLabel(change_id)),
+            "Ping-pong": row_of(QLabel(change_id)),
+            "Swap?": row_of(self.swap_btn, self.not_a_swap_btn),
+            "No id": row_of(QLabel("Double-click the animal to give it an ID.")),
+        }
+        boxes = {}
+        self.fix_all_boxes: dict[str, QGroupBox] = {}
+        for kind, (_, singular, meaning) in ERROR_TYPES.items():
+            box = QWidget()
+            box_layout = QVBoxLayout(box)
+            box_layout.setContentsMargins(0, 0, 0, 0)
+            fix_all = QGroupBox()
+            fix_all_layout = QVBoxLayout(fix_all)
+            fix_all_layout.addWidget(QLabel(meaning))
+            for row in tools_for_all[kind]:
+                fix_all_layout.addLayout(row)
+            box_layout.addWidget(fix_all)
+            if kind in tools_for_one:
+                fix_one = QGroupBox(f"This {singular}")
+                fix_one.setLayout(tools_for_one[kind])
+                box_layout.addWidget(fix_one)
+            self.fix_all_boxes[kind] = fix_all
+            boxes[kind] = box
+        return boxes
+
+    def open_filters(self, opened: bool) -> None:
+        self.filters_box.setVisible(opened)
+        self.filters_btn.setArrowType(
+            Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow
+        )
+
+    def show_type(self, kind: str) -> None:
+        """Lists only the errors of one type, or all, and shows their tools.
+
+        The rows are hidden and not removed: a rebuilt list loses its flags.
+        """
+        self.shown_type = kind
+        self.type_buttons[kind].setChecked(True)
+        self.hide_other_types()
+        self.table.setColumnHidden(0, kind != ALL)
+        self.table.setColumnHidden(FLAG_COLUMN, kind not in (ALL, "Miss id"))
+        row = self.table.currentRow()
+        if row >= 0 and self.table.isRowHidden(row):
+            self.table.setCurrentCell(-1, -1)
+            row = -1
+        if kind == ALL:
+            kind = self.table.item(row, 0).text() if row >= 0 else ""
+        self.show_tools(kind)
+
+    def hide_other_types(self) -> None:
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            self.table.setRowHidden(
+                row,
+                self.shown_type != ALL
+                and item is not None
+                and item.text() != self.shown_type,
+            )
+
+    def follow_selected_row(self, row: int) -> None:
+        """With all the types listed, the tools are those of the selected error.
+
+        They stay when the selection is lost, as it is each time that the list
+        is rebuilt, because the same button is often wanted again.
+        """
+        item = self.table.item(row, 0) if row >= 0 else None
+        if self.shown_type == ALL and item is not None:
+            self.show_tools(item.text())
+
+    def show_tools(self, kind: str) -> None:
+        self.tools_type = kind
+        self.pick_a_row_hint.setHidden(bool(kind))
+        for box_kind, box in self.fix_boxes.items():
+            box.setHidden(box_kind != kind)
+        self.tools_changed.emit(kind)
+
+    def update_counts(self) -> None:
+        counts = dict.fromkeys(ERROR_TYPES, 0)
+        for row in range(self.table.rowCount()):
+            counts[self.table.item(row, 0).text()] += 1
+        self.type_buttons[ALL].setText(f"{ALL}  {self.table.rowCount()}")
+        for kind, count in counts.items():
+            self.type_buttons[kind].setText(f"{kind}  {count}")
+            self.fix_all_boxes[kind].setTitle(f"All {ERROR_TYPES[kind][0]} ({count})")
+        filtering = (
+            self.min_duration.value() > 0
+            or self.filter_pair_btn.isChecked()
+            or self.hide_no_id.isChecked()
+        )
+        self.filters_btn.setText("Filters (on)" if filtering else "Filters")
 
     def cell_clicked(self, row: int, col: int):
         if row < 0 or col < 0:
@@ -488,12 +677,14 @@ class ErrorsExplorer(QWidget):
         return True
 
     def select_next_error(self):
-        """Selects the next row, wrapping round at the end of the table."""
-        if self.table.rowCount() == 0:
-            return
-        next_row = (self.table.currentRow() + 1) % self.table.rowCount()
-        self.table.selectRow(next_row)
-        self.cell_clicked(next_row, 0)
+        """Selects the next row that is shown, wrapping round at the end of the table."""
+        n_rows, current = self.table.rowCount(), self.table.currentRow()
+        for step in range(1, n_rows + 1):
+            next_row = (current + step) % n_rows
+            if not self.table.isRowHidden(next_row):
+                self.table.selectRow(next_row)
+                self.cell_clicked(next_row, 0)
+                return
 
     def update_list_of_errors(self):
         self.table.setSortingEnabled(False)
@@ -517,8 +708,16 @@ class ErrorsExplorer(QWidget):
         self.flag_summary.setText("")
         self.missing_summary.setText("")
         self.table.setSortingEnabled(True)
+        self.update_counts()
+        self.type_buttons["No id"].setDisabled(self.hide_no_id.isChecked())
+        if self.shown_type == "No id" and self.hide_no_id.isChecked():
+            self.show_type(ALL)
+        self.hide_other_types()
         if self.autoselect_errors.isChecked():
-            self.table.selectRow(0)
+            for row in range(self.table.rowCount()):
+                if not self.table.isRowHidden(row):
+                    self.table.selectRow(row)
+                    break
 
     def list_swaps(self) -> None:
         """Adds a row for each possible swap. The Length is the proposed range."""
@@ -705,8 +904,7 @@ class ErrorsExplorer(QWidget):
             progress.close()
         if background.shape != (self.session.height, self.session.width):
             self.missing_summary.setText(
-                "No background was made: those videos do not have the size of"
-                " this one"
+                "No background was made: those videos do not have the size of this one"
             )
             return
         target = self.session.session_folder / TANK_BACKGROUND

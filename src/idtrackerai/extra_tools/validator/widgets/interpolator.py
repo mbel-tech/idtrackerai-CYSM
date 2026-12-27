@@ -71,6 +71,7 @@ class Interpolator(QGroupBox):
     def __init__(self) -> None:
         self.popup = LightPopUp()
         super().__init__()
+        self._current_frame = 0
         layout = QVBoxLayout()
         self.setLayout(layout)
 
@@ -123,21 +124,21 @@ class Interpolator(QGroupBox):
         layout.addLayout(self.input_size_row)
         self.input_size = 10
 
-        remove_centroid = QPushButton("Remove centroid [R]")
-        remove_centroid.setIcon(QIcon.fromTheme("user-trash"))
-        remove_centroid.setShortcut(Qt.Key.Key_R)
-        remove_centroid.clicked.connect(self.remove_current_centroid)
-        layout.addWidget(remove_centroid)
+        # These two act on the current frame, so the Validator puts them under the
+        # video. They work only while the interpolator does, see changeEvent().
+        self.remove_centroid_btn = QPushButton("Remove centroid [R]")
+        self.remove_centroid_btn.setIcon(QIcon.fromTheme("user-trash"))
+        self.remove_centroid_btn.setShortcut(Qt.Key.Key_R)
+        self.remove_centroid_btn.clicked.connect(self.remove_current_centroid)
 
-        remove_to_here = QPushButton("Remove from the gap to here [Shift+R]")
-        remove_to_here.setIcon(QIcon.fromTheme("user-trash"))
-        remove_to_here.setShortcut("Shift+R")
-        remove_to_here.setToolTip(
+        self.remove_to_here_btn = QPushButton()
+        self.remove_to_here_btn.setIcon(QIcon.fromTheme("user-trash"))
+        self.remove_to_here_btn.setToolTip(
             "Remove this identity from every frame between the gap and the"
             " current frame, the current frame included. One Ctrl+Z undoes it."
         )
-        remove_to_here.clicked.connect(self.remove_to_current_frame)
-        layout.addWidget(remove_to_here)
+        self.remove_to_here_btn.clicked.connect(self.remove_to_current_frame)
+        self.update_remove_to_here_btn()
 
         apply_row = QHBoxLayout()
 
@@ -169,6 +170,8 @@ class Interpolator(QGroupBox):
         if a0 is None:
             return
         if a0.type() == QEvent.Type.EnabledChange:
+            self.remove_centroid_btn.setEnabled(self.isEnabled())
+            self.remove_to_here_btn.setEnabled(self.isEnabled())
             self.enabled_changed.emit(self.isEnabled())
 
     def build_spline(self, kind: str):
@@ -315,6 +318,35 @@ class Interpolator(QGroupBox):
         # This is why we don't call self.build_interpolator() in here.
         self.update_trajectories.emit(self.current_frame, self.current_frame + 1, False)
 
+    def frames_to_here(self) -> tuple[int, int] | None:
+        """First and last frame from the gap to the current frame, both included.
+
+        None when the current frame is inside the gap.
+        """
+        if self.current_frame >= self.end:
+            return self.end, min(self.current_frame, self.n_frames - 1)
+        if self.current_frame < self.start:
+            return self.current_frame, self.start - 1
+        return None
+
+    def update_remove_to_here_btn(self) -> None:
+        """Says in the button which frames it would remove."""
+        text = "Remove from the gap to here [Shift+R]"
+        if self.isEnabled() and hasattr(self, "_end"):
+            frames = self.frames_to_here()
+            if frames is not None:
+                first, last = frames
+                span = (
+                    f"at frame {first}"
+                    if first == last
+                    else f"from frame {first} to {last}"
+                )
+                text = f"Remove ID {self.animal_id + 1} {span} [Shift+R]"
+        if text != self.remove_to_here_btn.text():
+            self.remove_to_here_btn.setText(text)
+            # Qt clears the shortcut of a button when its text changes
+            self.remove_to_here_btn.setShortcut("Shift+R")
+
     def remove_to_current_frame(self) -> None:
         """Removes the identity from the gap's edge to the current frame.
 
@@ -322,18 +354,15 @@ class Interpolator(QGroupBox):
         removing them with [R] takes one key press per frame. This removes them
         all, on whichever side of the gap the current frame is, as one edit.
         """
-        if self.current_frame >= self.end:
-            first, last = self.end, self.current_frame
-        elif self.current_frame < self.start:
-            first, last = self.current_frame, self.start - 1
-        else:
+        frames = self.frames_to_here()
+        if frames is None:
             self.popup.warning(
                 "Interpolator message",
                 "The current frame is inside the gap: go to the last frame to"
                 " remove, before or after it",
             )
             return
-        last = min(last, self.n_frames - 1)
+        first, last = frames
         if np.isnan(self.trajectories[first : last + 1, self.animal_id, 0]).all():
             self.popup.warning(
                 "Interpolator message", "There is nothing to remove up to this frame"
@@ -433,6 +462,7 @@ class Interpolator(QGroupBox):
 
     def setActivated(self, activated: bool) -> None:
         self.setEnabled(activated)
+        self.update_remove_to_here_btn()
         if not activated:
             self.warning.setVisible(False)
             self.goto_btn.setVisible(False)
@@ -452,8 +482,7 @@ class Interpolator(QGroupBox):
 
         if self.undo_manager is not None:
             self.undo_manager.push_frames(
-                f"Interpolate identity {self.animal_id + 1}"
-                f" ({self.start}-{self.end})",
+                f"Interpolate identity {self.animal_id + 1} ({self.start}-{self.end})",
                 self.interpolation_range,
             )
 
@@ -514,6 +543,15 @@ class Interpolator(QGroupBox):
 
         self.update_trajectories.emit(frames[0], frames[-1] + 1, True)
         logging.info(f"Interpolated {len(fills)} flagged gaps")
+
+    @property
+    def current_frame(self) -> int:
+        return self._current_frame
+
+    @current_frame.setter
+    def current_frame(self, value: int) -> None:
+        self._current_frame = value
+        self.update_remove_to_here_btn()
 
     @property
     def start(self) -> int:
