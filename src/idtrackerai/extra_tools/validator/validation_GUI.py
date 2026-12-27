@@ -452,6 +452,7 @@ class ValidationGUI(GUIBase):
         self.interpolator.undo_manager = self.undo_manager
         self.interpolator.need_to_draw.connect(self.video_player.update)
         self.interpolator.update_trajectories.connect(self.update_trajectories_range)
+        self.interpolator.remove_range.connect(self.set_missing)
         self.interpolator.go_to_frame.connect(self.video_player.setCurrentFrame)
         self.interpolator.preload_frames.connect(self.video_player.preload_frames)
         self.interpolator.interpolation_accepted.connect(
@@ -827,7 +828,10 @@ class ValidationGUI(GUIBase):
             snapshot.restore()
             raise
         self.undo_manager._push(description, snapshot)
-        self.update_trajectories_range(frames[0], frames[-1] + 1)
+        # While interpolating, the list of errors waits for the interpolation
+        self.update_trajectories_range(
+            frames[0], frames[-1] + 1, update_errors=not self.interpolator.isEnabled()
+        )
         logging.info(description)
 
     def swap_range(self, id_a: int, id_b: int, start: int, end: int) -> None:
@@ -990,9 +994,11 @@ class ValidationGUI(GUIBase):
             logging.error(
                 "Autosave failed: %s. %s",
                 thread.error_message,
-                f"A copy was saved at {thread.backup_path}"
-                if thread.backup_path
-                else "No backup could be written either",
+                (
+                    f"A copy was saved at {thread.backup_path}"
+                    if thread.backup_path
+                    else "No backup could be written either"
+                ),
             )
             self.setWindowTitle("Validator (AUTOSAVE FAILED, save manually)")
             self.autosave_timer.setInterval(

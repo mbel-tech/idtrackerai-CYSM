@@ -63,6 +63,44 @@ class VideoPathHolder:
         self.frame(frame_number, color)
         self._precomputed_frame = None
 
+    READ_FORWARD = 300
+    """Frames read one after another to reach a frame that cannot be jumped to."""
+
+    def open(self, path: Path) -> None:
+        self.cap = cv2.VideoCapture(str(path))
+        self.cap.read()  # this somehow initializes the caption and makes following actions less prone to errors, magically
+        self.current_captured_video_path = path
+
+    def read_from_capture(self, frame_number_in_path: int):
+        """`(frame, None)`, or `(None, what could not be done)`."""
+        if frame_number_in_path != self.cap.get(cv2.CAP_PROP_POS_FRAMES):
+            success = self.cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number_in_path)
+            if (
+                not success
+                or self.cap.get(cv2.CAP_PROP_POS_FRAMES) != frame_number_in_path
+            ):
+                return None, "jump to"
+        ret, img = self.cap.read()
+        return (img, None) if ret else (None, "read")
+
+    def read_forward(self, frame_number_in_path: int) -> np.ndarray | None:
+        """Reaches a frame by reading from an earlier one that can be jumped to."""
+        for back in (10, 50, self.READ_FORWARD):
+            origin = max(0, frame_number_in_path - back)
+            if (
+                not self.cap.set(cv2.CAP_PROP_POS_FRAMES, origin)
+                or self.cap.get(cv2.CAP_PROP_POS_FRAMES) != origin
+            ):
+                continue
+            for _ in range(frame_number_in_path - origin):
+                if not self.cap.grab():
+                    break
+            else:
+                ret, img = self.cap.read()
+                if ret:
+                    return img
+        return None
+
     def read_frame(self, frame_number: int, color: bool) -> np.ndarray:
         if self._precomputed_frame is not None:
             return self._precomputed_frame
@@ -78,35 +116,26 @@ class VideoPathHolder:
                 f"Frame number {frame_number} not in intervals {self.interval_dict}"
             )
 
-        if path != self.current_captured_video_path:
-            self.cap = cv2.VideoCapture(str(path))
-            self.cap.read()  # this somehow initializes the caption and makes following actions less prone to errors, magically
-            self.current_captured_video_path = path
-
         frame_number_in_path = frame_number - start
+        where = (
+            f"frame {frame_number}"
+            + (f", {frame_number_in_path}" if len(self.interval_dict) > 1 else "")
+            + f" of {path}"
+        )
 
-        if frame_number_in_path != self.cap.get(cv2.CAP_PROP_POS_FRAMES):
-            success = self.cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number_in_path)
-            if (
-                not success
-                or self.cap.get(cv2.CAP_PROP_POS_FRAMES) != frame_number_in_path
-            ):
-                raise RuntimeError(
-                    f"OpenCV could not jump to frame {frame_number}"
-                    + (
-                        f", {frame_number_in_path}"
-                        if len(self.interval_dict) > 1
-                        else ""
-                    )
-                    + f" of {path}"
-                )
-        ret, img = self.cap.read()
-        if not ret:
-            raise RuntimeError(
-                f"OpenCV could not read frame {frame_number}"
-                + (f", {frame_number_in_path}" if len(self.interval_dict) > 1 else "")
-                + f" of {path}"
-            )
+        if path != self.current_captured_video_path:
+            self.open(path)
+        img, problem = self.read_from_capture(frame_number_in_path)
+        if img is None:
+            # A drive that stalled for a moment leaves the capture unusable for
+            # good, and some videos refuse a jump that a fresh capture accepts.
+            self.open(path)
+            img, problem = self.read_from_capture(frame_number_in_path)
+        if img is None:
+            img = self.read_forward(frame_number_in_path)
+        if img is None:
+            self.current_captured_video_path = None  # a new capture next time
+            raise RuntimeError(f"OpenCV could not {problem} {where}")
 
         if color:
             return img  # BGR

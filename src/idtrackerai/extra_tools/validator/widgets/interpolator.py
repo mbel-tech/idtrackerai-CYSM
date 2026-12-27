@@ -59,6 +59,7 @@ class Interpolator(QGroupBox):
     """
     need_to_draw = Signal()
     update_trajectories = Signal(int, int, bool)  # start, end, update_errors
+    remove_range = Signal(list, str)  # [(identity, start, length)], description
     go_to_frame = Signal(int)
     preload_frames = Signal(int, int)
     interpolation_accepted = Signal()
@@ -127,6 +128,16 @@ class Interpolator(QGroupBox):
         remove_centroid.setShortcut(Qt.Key.Key_R)
         remove_centroid.clicked.connect(self.remove_current_centroid)
         layout.addWidget(remove_centroid)
+
+        remove_to_here = QPushButton("Remove from the gap to here [Shift+R]")
+        remove_to_here.setIcon(QIcon.fromTheme("user-trash"))
+        remove_to_here.setShortcut("Shift+R")
+        remove_to_here.setToolTip(
+            "Remove this identity from every frame between the gap and the"
+            " current frame, the current frame included. One Ctrl+Z undoes it."
+        )
+        remove_to_here.clicked.connect(self.remove_to_current_frame)
+        layout.addWidget(remove_to_here)
 
         apply_row = QHBoxLayout()
 
@@ -303,6 +314,38 @@ class Interpolator(QGroupBox):
         # which calls self.trajectories_have_been_updated() to re-build the interpolator.
         # This is why we don't call self.build_interpolator() in here.
         self.update_trajectories.emit(self.current_frame, self.current_frame + 1, False)
+
+    def remove_to_current_frame(self) -> None:
+        """Removes the identity from the gap's edge to the current frame.
+
+        The positions next to a gap are often the wrong ones that made it, and
+        removing them with [R] takes one key press per frame. This removes them
+        all, on whichever side of the gap the current frame is, as one edit.
+        """
+        if self.current_frame >= self.end:
+            first, last = self.end, self.current_frame
+        elif self.current_frame < self.start:
+            first, last = self.current_frame, self.start - 1
+        else:
+            self.popup.warning(
+                "Interpolator message",
+                "The current frame is inside the gap: go to the last frame to"
+                " remove, before or after it",
+            )
+            return
+        last = min(last, self.n_frames - 1)
+        if np.isnan(self.trajectories[first : last + 1, self.animal_id, 0]).all():
+            self.popup.warning(
+                "Interpolator message", "There is nothing to remove up to this frame"
+            )
+            return
+        identity = self.animal_id + 1
+        # Connected to ValidationGUI.set_missing(), which updates the
+        # trajectories and so rebuilds the interpolator around the wider gap.
+        self.remove_range.emit(
+            [(identity, first, last - first + 1)],
+            f"Remove identity {identity} from frame {first} to {last}",
+        )
 
     def expand_start(self) -> None:
         for frame in range(self.start - 1, -1, -1):
