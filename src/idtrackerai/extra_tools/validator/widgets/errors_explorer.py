@@ -304,6 +304,12 @@ class ErrorsExplorer(QWidget):
         self.missing_summary.setWordWrap(True)
 
         self.autoselect_errors = QCheckBox("Autoselect first error")
+        self.hide_no_id = QCheckBox("Hide No id rows")
+        self.hide_no_id.setToolTip(
+            "Leave the No id rows out of the list. They are blobs that have no"
+            " identity, and most of them need nothing done."
+        )
+        self.hide_no_id.toggled.connect(self.update_list_of_errors)
 
         layout = QVBoxLayout()
         left_widget = QWidget()
@@ -326,6 +332,7 @@ class ErrorsExplorer(QWidget):
         errors_header.addWidget(self.next_error_btn)
         layout.addLayout(errors_header)
         layout.addWidget(self.autoselect_errors)
+        layout.addWidget(self.hide_no_id)
         layout.addWidget(self.table)
         layout.addLayout(long_jumps_row)
         layout.addLayout(pair_row)
@@ -494,6 +501,8 @@ class ErrorsExplorer(QWidget):
         self.list_swaps()
         self.list_pingpong()
         for error_kind, errors_for_id in self.getErrors().items():
+            if error_kind == "No id" and self.hide_no_id.isChecked():
+                continue
             for identity, starts, lengths in errors_for_id:
                 for start, length in zip(starts, lengths):
                     if not self.keep_error(identity, length):

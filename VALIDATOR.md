@@ -184,6 +184,12 @@ no identity (internally, `-1`). Turn it off to see them again.
 Selects the next error in the list and jumps to it, wrapping round at the end,
 so stepping through the list does not need the mouse.
 
+### Hide No id rows
+
+A checkbox under the list. No id rows are blobs that have no identity; most of
+them need nothing done, and they can be most of the list. Ticked, they are left
+out; the other rows are not touched. It is off when the Validator opens.
+
 ### Flag unambiguous and Interpolate all flagged
 
 **Closes the "Miss id" gaps that nobody could be confused about, all at once.**
@@ -352,6 +358,13 @@ over hundreds:
   interpolator before, so nothing is displaced — right click still adds and
   moves centroids.
 
+**Shift+R removes from the gap to here.** The positions next to a gap are often
+the wrong ones that made it. With **R** they go one frame per key press; in the
+logs of real use, four edits in five were one of those. Go to the last frame to
+remove, before or after the gap, and press **Shift+R** (or the button): the
+identity is removed from every frame between the gap and the current frame,
+the current one included. It is one edit, so one Ctrl+Z brings it all back.
+
 **I** starts an interpolation without going through the double-click dialog:
 for the error selected in the list if there is one, otherwise for the selected
 identity at the current frame.
@@ -394,6 +407,13 @@ decide whether a jump is impossible or merely fast, and a session assembled
 from several files needs its file list checked before any of its frame numbers
 mean anything. It is all in `session.json`, but reading that mid-validation
 means leaving the Validator.
+
+**A frame that cannot be read is tried again.** When the drive with the video
+stalls for a moment, OpenCV's capture stays unusable afterwards, and every
+frame was drawn as an error until the session was opened again. Now the video
+is opened again and the frame asked for once more; if the jump still fails, the
+frame is reached by reading forward from an earlier one. Only then is it an
+error.
 
 ## Where the code is
 
