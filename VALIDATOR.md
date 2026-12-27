@@ -263,6 +263,70 @@ the session is opened again.
   again at a crossing that leaves no trace. Check a few later frames.
 - It is off for more than 30 animals, where comparing all pairs is too slow.
 
+### Ping-pong rows and Set ping-pong to miss ID
+
+**Finds the places where an identity flips back and forth, and blanks the wrong
+side.** When the tracking cannot decide where an identity is, it gives it to one
+blob, then to another, then back, a few frames each. A "Ping-pong" row is three
+or more jumps of one identity, each within 50 frames of the next. Its Start and
+Length go from the first jump to the last. A jump is a move faster than the
+speed next to "Ping-pong", which starts at half a body length per frame; 0
+turns the rows off.
+
+"Set ping-pong to miss ID" works on every Ping-pong row in the list:
+
+- It looks at the picture at each place the identity stayed (three frames for
+  each stay) and compares it with the background.
+- **Stays with no animal under them are removed.** The stays on an animal are
+  joined into paths that an animal could have swum. If there is one path, it is
+  kept. If there are several and the identity is on the same one before the
+  episode and after it, that one is kept: the others were visits to other
+  animals.
+- **Otherwise the whole episode is removed**, first jump to last. That is an
+  identity flipping between real animals: the picture cannot say which one it
+  is. The same happens when there is no background to compare with.
+- What lies next to another identity is that identity's animal and does not
+  count. Half a body length around it is ignored.
+- **An episode on a duplicated identity is removed whole, from both blobs.**
+  While an identity is on two blobs, the trajectories hold whichever came last
+  and flip between them. This is the most common ping-pong, and the picture
+  is not asked: both blobs are usually real animals, or two halves of one.
+
+All of it is one Ctrl+Z step. The summary says how many episodes were decided
+by the picture, how many went whole, and how many of those had a duplication.
+
+### The background of the setup
+
+**"Is there an animal here" is answered by comparing the picture with a
+background.** The background the tracking used is the median of the video
+itself, so an animal that stays in one place for most of the video is part of
+it, and the spot looks empty with the animal on it. A background made from
+several videos of the same setup does not have that problem.
+
+"Setup background..." makes one: choose videos recorded with the same camera
+and arena, not moved in between. It takes the median picture of each video and
+then the median of those, and saves it as `tank_background.png` in the session
+folder. A file with that name next to the video is used too. Without one, the
+video's own background is used, and the summaries say which one it was.
+
+A pixel counts when it is more than 30 grey levels away from the background,
+after the overall brightness has been matched, and from every background pixel
+within 2 px, so an edge that moved slightly is not a difference. An animal is
+there when 5 % of a disk of a quarter body length around the position counts.
+Whether animals are darker or lighter than the background is learned from a few
+positions of steadily moving identities.
+
+**Limits.** The video is searched frame by frame, which can take minutes on a
+slow disk; both buttons show a bar with Cancel. A frame found by searching can
+be a frame or two away from the one that was tracked, so a fast animal can be
+missed. Anything that is not in the background counts as an animal: a
+reflection of a moving animal, a shadow, a hand.
+
+"Flag unambiguous" uses the same check when "Check picture" is ticked: a gap
+is flagged only if the picture shows an animal on the straight line across it,
+looked at in up to three frames of the gap. Gaps where the line runs over empty
+floor are left for you.
+
 ## The interpolator
 
 **PCHIP, a mode that cannot overshoot.** A cubic or fifth-order spline through
@@ -336,7 +400,9 @@ means leaving the Validator.
 | File | What changed |
 |---|---|
 | `extra_tools/validator/validation_GUI.py` | Undo stack, Swap/Extend/Merge, resilient save, autosave, presence-interval dialog, `I` and Ctrl+Z |
-| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged, Set jump to miss ID, Set duplicates to miss ID, Swap? rows |
+| `extra_tools/validator/widgets/errors_explorer.py` | Min duration, pair filter, `Next [N]`, presence-interval masking, Flag column, Vicinity, Flag unambiguous, Interpolate all flagged, Set jump to miss ID, Set duplicates to miss ID, Swap? rows, Ping-pong rows, Setup background, Check picture |
+| `extra_tools/validator/widgets/pingpong.py` | Finding ping-pong episodes and choosing what to blank in them |
+| `extra_tools/validator/widgets/picture_check.py` | Comparing the picture with a background: is there an animal at a position |
 | `extra_tools/validator/widgets/swaps.py` | New — places where two identities seem exchanged, in plain NumPy |
 | `extra_tools/validator/widgets/cleanup.py` | New — which frames a jump away and back covers, in plain NumPy |
 | `extra_tools/validator/widgets/gaps.py` | New — the straight line across a gap and the "nobody is near" test, in plain NumPy |
