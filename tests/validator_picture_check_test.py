@@ -88,19 +88,48 @@ def test_side_of_the_animals():
     assert checker.darker is False
 
 
-def test_identity_on_animal_takes_the_majority_of_a_few_frames():
+def test_every_frame_of_a_stay_is_looked_at():
     empty = setup_picture()
     animal = with_animal(empty, 60, 60)
-    traj = np.full((10, 1, 2), 60.0)
-    checker = check({frame: animal for frame in range(10)})
-    assert checker.identity_is_on_animal(traj, 1, 0, 9)
-    checker = check({frame: empty for frame in range(10)})
-    assert not checker.identity_is_on_animal(traj, 1, 0, 9)
-    # frames 0, 4 (rounded from 4.5) and 9 are looked at
-    frames = {frame: empty for frame in range(10)} | {0: animal, 9: animal}
-    assert check(frames).identity_is_on_animal(traj, 1, 0, 9)
-    traj[:] = np.nan
-    assert checker.identity_is_on_animal(traj, 1, 0, 9)
+    path = np.full((10, 2), 60.0)
+    # frames 0, 4 and 9, the only ones looked at before, are the empty ones
+    frames = {frame: animal for frame in range(10)} | {0: empty, 4: empty, 9: empty}
+    assert check(frames).empty_frames(path, [(0, 9)]) == ([], 0)
+    frames = {frame: empty for frame in range(10)} | {3: animal}
+    assert check(frames).empty_frames(path, [(0, 9)])[0] == [0, 1, 2, *range(4, 10)]
+    frames |= {4: animal, 5: animal}
+    assert check(frames).empty_frames(path, [(0, 9)]) == ([], 0)
+    frames |= {4: empty, 5: empty}
+    path[5] = np.nan
+    assert 5 not in check(frames).empty_frames(path, [(0, 9)])[0]
+
+
+def test_a_frame_that_cannot_be_read_is_not_removed():
+    def read(frame):
+        if frame == 1:
+            raise RuntimeError
+        return setup_picture()
+
+    checker = picture_check.PictureCheck(setup_picture(), read, RADIUS)
+    empty, n_unreadable = checker.empty_frames(np.full((10, 2), 60.0), [(0, 9)])
+    assert empty == [0, *range(2, 10)]
+    assert n_unreadable == 1
+
+
+def test_a_faint_animal_is_not_empty():
+    faint = with_animal(setup_picture(), 60, 60, grey=155)  # 25 from the floor
+    checker = check({0: faint})
+    assert not checker.has_animal(0, 60, 60)
+    assert not checker.looks_empty(0, 60, 60)
+    assert checker.looks_empty(0, 300, 60)
+    assert checker.looks_empty(0, 200, 145)  # the bar belongs to the setup
+    assert checker.looks_empty(0, -500, 60)
+
+
+def test_an_animal_beside_another_identity_is_not_empty():
+    checker = check({0: with_animal(setup_picture(), 60, 60)})
+    assert not checker.has_animal(0, 60, 60, np.array([[60.0, 75.0]]))
+    assert not checker.looks_empty(0, 60, 60)
 
 
 def test_line_on_animal():
@@ -173,11 +202,6 @@ def test_the_animal_of_another_identity_does_not_count():
     two = with_animal(with_animal(setup_picture(), 60, 60), 150, 60)
     checker = check({0: two}, others_radius=40)
     assert checker.has_animal(0, 150, 60, np.array([[60.0, 60.0]]))
-    traj = np.empty((1, 2, 2))
-    traj[0] = [(90, 60), (60, 60)]
-    checker = check({0: with_animal(setup_picture(), 60, 60)}, others_radius=40)
-    assert not checker.identity_is_on_animal(traj, 1, 0, 0)
-    assert checker.identity_is_on_animal(traj, 2, 0, 0)
 
 
 def test_a_mask_of_another_size_is_stretched():

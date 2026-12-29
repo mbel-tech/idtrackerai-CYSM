@@ -273,14 +273,15 @@ Things to know:
 
 ### Set jump to miss ID
 
-**Removes the positions of a fish that jumped away, until it is back.** For
-every "Jump" in the list, that identity becomes missing from the jump to the
-last frame before it returns, within 250 frames. The hole is then an ordinary
+**Removes the positions of a fish that jumped to an empty spot, until it is
+back.** For every "Jump" in the list, it looks at the picture in every frame
+from the jump to the last one before the return, within 250 frames. Where there
+is no animal, that identity becomes missing. The hole is then an ordinary
 "Miss id" gap, which can be flagged and interpolated.
 
-- **It assumes that the place before the jump is the right one.** If the identity
-  was on a reflection and jumps onto the real animal for a while, the good
-  positions are the ones removed. Look at a few before interpolating.
+- **A position on an animal is kept**, also when it is the wrong animal: that
+  is for you to decide. Without a background to compare with, the whole
+  excursion is removed, and the summary says that the picture was not checked.
 - **A jump with no clear return is left in the list.** So is a jump after which
   the identity stayed longer than it had been before: nothing says which of the
   two places is wrong.
@@ -292,10 +293,11 @@ last frame before it returns, within 250 frames. The hole is then an ordinary
 
 ### Set duplicates to miss ID
 
-Removes **both** positions of every "Dupl" error longer than the number of
-frames in the box next to the button (default 10). Shorter ones stay listed.
-Neither position is kept, not even the right one, so for a duplication where one
-is clearly right, correcting it by hand saves data.
+Works on every "Dupl" error longer than the number of frames in the box next to
+the button (default 10). Shorter ones stay listed. It looks at the picture in
+every frame: when only one of the positions is on an animal, that one is kept.
+Otherwise **both** are removed, so for a duplication on two real animals where
+one is clearly right, correcting it by hand saves data.
 
 Both buttons act only on the errors that are in the list, so **Min duration**
 and **Filter pair** apply, and each click is one Ctrl+Z step.
@@ -332,25 +334,22 @@ turns the rows off.
 
 "Set ping-pong to miss ID" works on every Ping-pong row in the list:
 
-- It looks at the picture at each place the identity stayed (three frames for
-  each stay) and compares it with the background.
-- **Stays with no animal under them are removed.** The stays on an animal are
-  joined into paths that an animal could have swum. If there is one path, it is
-  kept. If there are several and the identity is on the same one before the
-  episode and after it, that one is kept: the others were visits to other
-  animals.
-- **Otherwise the whole episode is removed**, first jump to last. That is an
-  identity flipping between real animals: the picture cannot say which one it
-  is. The same happens when there is no background to compare with.
-- What lies next to another identity is that identity's animal and does not
-  count. Half a body length around it is ignored.
-- **An episode on a duplicated identity is removed whole, from both blobs.**
-  While an identity is on two blobs, the trajectories hold whichever came last
-  and flip between them. This is the most common ping-pong, and the picture
-  is not asked: both blobs are usually real animals, or two halves of one.
+- It looks at the picture in **every frame** of the episode and compares it
+  with the background. Positions with no animal under them are removed.
+- **A position on an animal is never removed.** An identity that flips between
+  two real animals stays in the list: the picture cannot say which one it is.
+- **Every doubt counts as an animal.** The limits are lower than for the other
+  checks (20 grey levels, edges within 1 px), the light is matched over the
+  whole picture and again around the position, and an animal that swims beside
+  another identity still counts. A faint animal in front of a net is not seen
+  in every frame, so a stay is kept whole when the animal is seen in at least
+  a quarter of its frames. The price is that some wrong positions stay in the list,
+  most of all where a person or a sheet changes the light.
+- An episode on a duplicated identity is left alone: solve the duplicate first.
+- Without a background nothing is removed.
 
-All of it is one Ctrl+Z step. The summary says how many episodes were decided
-by the picture, how many went whole, and how many of those had a duplication.
+All of it is one Ctrl+Z step. The summary says how many
+positions were removed and how many rows are left.
 
 ### The background of the setup
 

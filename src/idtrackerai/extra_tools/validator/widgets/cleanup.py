@@ -67,3 +67,31 @@ def away_spans(
             unresolved.append((identity, start, length))
             stay_start[identity] = start
     return spans, unresolved
+
+
+def split_into_stays(
+    path: np.ndarray, first: int, last: int, threshold: float
+) -> list[tuple[int, int]]:
+    """The `(first frame, last frame)` a path spent at each place.
+
+    `path` is one trajectory, `(frames, 2)`. A new stay starts where it moved
+    more than `threshold` pixels per frame since its previous position.
+    """
+    frames = first + np.flatnonzero(~np.isnan(path[first : last + 1, 0]))
+    if len(frames) == 0:
+        return []
+    steps = np.linalg.norm(np.diff(path[frames], axis=0), axis=1)
+    cuts = np.flatnonzero(steps > threshold * np.diff(frames))
+    starts, ends = [0, *(cuts + 1)], [*cuts, len(frames) - 1]
+    return [(int(frames[a]), int(frames[b])) for a, b in zip(starts, ends)]
+
+
+def as_spans(identity: int, frames: Iterable[int]) -> list[tuple[int, int, int]]:
+    """Frames, in order, as `(identity, start, length)` spans."""
+    spans: list[tuple[int, int, int]] = []
+    for frame in frames:
+        if spans and frame == spans[-1][1] + spans[-1][2]:
+            spans[-1] = (identity, spans[-1][1], spans[-1][2] + 1)
+        else:
+            spans.append((identity, frame, 1))
+    return spans

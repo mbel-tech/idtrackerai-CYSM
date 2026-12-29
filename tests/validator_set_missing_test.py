@@ -108,6 +108,21 @@ class TestAwaySpans:
         np.testing.assert_array_equal(traj, copy)
 
 
+def test_a_path_is_split_where_it_jumps():
+    path = still()[:, 0]
+    path[500:503] = FAR
+    path[501] = np.nan
+    stays = cleanup.split_into_stays(path, 490, 510, 200)
+    assert stays == [(490, 499), (500, 502), (503, 510)]
+    path[:] = np.nan
+    assert cleanup.split_into_stays(path, 490, 510, 200) == []
+
+
+def test_frames_become_spans():
+    assert cleanup.as_spans(2, [4, 5, 6, 9]) == [(2, 4, 3), (2, 9, 1)]
+    assert cleanup.as_spans(2, []) == []
+
+
 @needs_torch
 class TestInTheValidator:
     @pytest.fixture
@@ -159,6 +174,7 @@ class TestInTheValidator:
         assert gui.errorsExplorer.rows_of("Miss id") == [(1, 500, 10)]
         assert not gui.unidentified.any()
         assert "1 jump" in gui.errorsExplorer.missing_summary.text()
+        assert "was not checked" in gui.errorsExplorer.missing_summary.text()
 
         assert len(gui.undo_manager.stack) == 1
         gui.undo_manager.undo()
