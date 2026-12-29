@@ -32,6 +32,7 @@ from .py_utils import (
     pprint_dict,
     remove_dir,
     remove_file,
+    replace_file,
     resolve_path,
 )
 from .rich_utils import open_track, track
@@ -56,6 +57,7 @@ __all__ = [
     "build_ROI_mask_from_list",
     "get_params_from_model_path",
     "create_dir",
+    "replace_file",
     "delete_attributes_from_object",
     "drop_metadata_sidecars",
     "idtrackerai_version",

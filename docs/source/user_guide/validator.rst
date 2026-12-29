@@ -165,6 +165,7 @@ List of errors
 Contains all errors in the current session classified into four types:
 
 - ``No id`` A blob's centroid could not be identified or has an invalid identity.
+- ``2 points`` (Two points on one animal) The animal has a second point, or was cut in two outlines. *"Merge all flagged"* leaves one point on those that are safe.
 - ``Miss id`` (Missing identity) The animal with identity ``Id`` couldn't be located (*NaN* gap).
 - ``Jump`` The speed of the animal with identity ``Id`` is suspiciously large.
 - ``Dupl`` (Duplicated) There are more than one centroid with the same identity.

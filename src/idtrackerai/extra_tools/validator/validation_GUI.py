@@ -4,6 +4,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import sleep
 
 import numpy as np
@@ -46,6 +47,13 @@ from idtrackerai.GUI_tools import (
 )
 from idtrackerai.utils import save_trajectories, track
 
+from .safe_files import (
+    is_reachable,
+    keep_local_copy,
+    local_folder,
+    newer_local_copy,
+    put_folder,
+)
 from .widgets import (
     AdditionalInfo,
     ErrorsExplorer,
@@ -60,8 +68,19 @@ from .widgets import (
     paintTrails,
 )
 from .widgets.errors_explorer import ERROR_TYPES
+from .widgets.two_points import (
+    Case,
+    follow,
+    keep_one_point,
+    manual_case,
+    merge_case,
+    touching,
+)
 
 SELECT_POINT_DIST = 300
+
+FOLDER_CHECK_INTERVAL_MS = 5 * 1000
+"How often the Validator checks that it can reach the folder of the session."
 
 AUTOSAVE_INTERVAL_MS = 5 * 60 * 1000
 """How often the Validator saves by itself.
@@ -246,8 +265,9 @@ class DblClickDialog(QDialog):
         )
         merge_btn = QPushButton(get_icon("add"), "Merge with...")
         merge_btn.setToolTip(
-            "Rebuild one blob from this one and another, for an animal that"
-            " segmentation split in two"
+            "Leave one point on an animal that has two, or that was cut in two"
+            " outlines. A piece without ID works too. With propagate it follows"
+            " the animal for as long as it has two."
         )
 
         first_btn_row.addWidget(swap_btn)
@@ -294,21 +314,39 @@ class LoadSessionObjects(QThread):
     loaded_from: Path
     "Original file of loaded ListOfBlobs. Validated list will be saved in the same location"
 
-    def __init__(self, session: Session, parent: QWidget) -> None:
+    def __init__(
+        self, session: Session, parent: QWidget, local_copy: Path | None = None
+    ) -> None:
         super().__init__(parent)
         self.session = session
+        self.local_copy = local_copy
+        "Loaded instead of the list of blobs of the session"
+
+    @staticmethod
+    def candidates(session: Session) -> tuple[Path, ...]:
+        return (
+            session.preprocessing_folder / "list_of_blobs_validated.pickle",
+            session.preprocessing_folder / "list_of_blobs_no_gaps.pickle",
+            session.blobs_path,
+        )
+
+    @classmethod
+    def path_to_load(cls, session: Session) -> Path:
+        paths = cls.candidates(session)
+        return next((path for path in paths if path.is_file()), paths[-1])
 
     def run(self) -> None:
         # when loading light session from CLI, the main windows remains out of focus.
         # This sleeps fixes it, not beautiful but it works...
         sleep(0.1)
-        for path in (
-            self.session.preprocessing_folder / "list_of_blobs_validated.pickle",
-            self.session.preprocessing_folder / "list_of_blobs_no_gaps.pickle",
-            self.session.blobs_path,
-        ):
+        paths = (
+            self.candidates(self.session)
+            if self.local_copy is None
+            else (self.path_to_load(self.session),)
+        )
+        for path in paths:
             try:
-                self.blobs = ListOfBlobs.load(path)
+                self.blobs = ListOfBlobs.load(self.local_copy or path)
                 self.loaded_from = path
                 break
             except FileNotFoundError:
@@ -377,7 +415,7 @@ class SaveSessionObjects(QThread):
         without warning. Hours of validation are held only in memory, so a
         failed save has to land somewhere rather than raise and lose them.
         """
-        backup_dir = Path.home() / "idtrackerai_backups" / self.session.name
+        backup_dir = local_folder(self.session)
         original_folder = self.session.session_folder
         try:
             backup_dir.mkdir(parents=True, exist_ok=True)
@@ -433,6 +471,12 @@ class ValidationGUI(GUIBase):
         self.autosave_timer.timeout.connect(self.autosave)
         self.autosave_timer.start()
 
+        self.folder_is_missing = False
+        self.folder_timer = QTimer(self)
+        self.folder_timer.setInterval(FOLDER_CHECK_INTERVAL_MS)
+        self.folder_timer.timeout.connect(self.check_session_folder)
+        self.folder_timer.start()
+
         self.video_player.canvas.click_event.connect(self.click_on_canvas)
         self.video_player.canvas.double_click_event.connect(self.double_click_on_canvas)
 
@@ -464,6 +508,11 @@ class ValidationGUI(GUIBase):
         )
         self.errorsExplorer.set_missing.connect(self.set_missing)
         self.errorsExplorer.swap_range.connect(self.swap_range)
+        self.errorsExplorer.merge_points.connect(self.merge_points)
+        self.errorsExplorer.give_identity.connect(self.give_identity)
+        self.errorsExplorer.show_frame.connect(
+            lambda frame: self.video_player.setCurrentFrame(frame, True)
+        )
 
         self.id_labels = IdLabels()
         self.id_labels.needToDraw.connect(self.video_player.update)
@@ -844,6 +893,50 @@ class ValidationGUI(GUIBase):
         )
         logging.info(description)
 
+    def merge_points(
+        self, merges: list[tuple[int, Case, int | None]], description: str
+    ) -> None:
+        """Leaves one point on animals that have two, as one undoable edit."""
+        if not merges:
+            return
+        frames = sorted({frame for frame, _, _ in merges})
+        # Merging changes the positions in the list, so keep the blobs themselves
+        chosen = [
+            [self.blobs.blobs_in_video[frame][index] for index in case.blobs]
+            for frame, case, _ in merges
+        ]
+        snapshot = FramesSnapshot(self.blobs, frames)
+        try:
+            for (frame, case, identity), blobs in zip(merges, chosen):
+                position = {
+                    id(blob): i
+                    for i, blob in enumerate(self.blobs.blobs_in_video[frame])
+                }
+                if all(id(blob) in position for blob in blobs):
+                    indices = tuple(position[id(blob)] for blob in blobs)
+                    merge_case(
+                        self.blobs, frame, case._replace(blobs=indices), identity
+                    )
+        except Exception:
+            snapshot.restore()
+            raise
+        self.undo_manager._push(description, snapshot)
+        self.selected_blob = None
+        self.update_trajectories_range(frames[0], frames[-1] + 1)
+        logging.info(description)
+
+    def give_identity(
+        self, places: list[tuple[int, int]], identity: int, description: str
+    ) -> None:
+        """Gives an identity to blobs that have none, as one undoable edit."""
+        frames = sorted(frame for frame, _ in places)
+        self.undo_manager.push_frames(description, frames)
+        for frame, index in places:
+            keep_one_point(self.blobs.blobs_in_video[frame][index], identity)
+        self.interpolator.setActivated(False)
+        self.update_trajectories_range(frames[0], frames[-1] + 1)
+        logging.info(description)
+
     def swap_range(self, id_a: int, id_b: int, start: int, end: int) -> None:
         """Exchanges two identities from `start` to `end`, both included.
 
@@ -928,6 +1021,41 @@ class ValidationGUI(GUIBase):
         self.errorsExplorer.non_accepted_jumps[start:finish] = True
         self.update_trajectories_range(start, finish)
 
+    def check_session_folder(self) -> None:
+        """Reacts when the drive of the session goes away, and when it is back.
+
+        The corrections are only in memory in between, so they are saved in the
+        home folder at once, and in the session as soon as it can be reached.
+        """
+        if getattr(self, "session", None) is None or not hasattr(self, "blobs_path"):
+            return
+        folder = self.session.session_folder
+        missing = not is_reachable(folder)
+        if missing == self.folder_is_missing:
+            return
+        self.folder_is_missing = missing
+        if missing:
+            logging.error("The session folder cannot be reached: %s", folder)
+            self.autosave()
+            self.show_title("DRIVE MISSING")
+            self.light_popup.warning(
+                "Drive missing",
+                f"{folder.anchor} cannot be reached. Your corrections are kept on"
+                " this computer. They are saved in the session when it is back.",
+            )
+        else:
+            logging.info("The session folder is back: %s", folder)
+            self.autosave_timer.setInterval(AUTOSAVE_INTERVAL_MS)
+            self.show_title()
+            self.autosave()
+            self.light_popup.info("Drive back", f"{folder.anchor} is back")
+
+    def show_title(self, warning: str = "") -> None:
+        title = "Validator"
+        if getattr(self, "session", None) is not None:
+            title += f" | {self.session.session_folder.name}"
+        self.setWindowTitle(title + (f" ({warning})" if warning else ""))
+
     def autosave(self) -> None:
         if not self.unsaved_changes:
             return
@@ -948,6 +1076,8 @@ class ValidationGUI(GUIBase):
         autosave usable: a dialog stealing focus every five minutes in the
         middle of a click-heavy job would be worse than not autosaving.
         """
+        if self.save_thread is not None and self.save_thread.isRunning():
+            self.save_thread.wait()  # it is still reading what it saved before
         self._save_generation = self._edit_generation
         self._save_silent = silent
         self.session.identities_labels = self.id_labels.get_labels()[1:]
@@ -997,6 +1127,28 @@ class ValidationGUI(GUIBase):
         if wait:
             saving_thread.wait()
 
+    def save_and_wait(self) -> bool:
+        """Saves everything before the session is closed.
+
+        Returns False if something could not be saved anywhere, or if the
+        trajectories do not have the last corrections. The session has to stay
+        open then.
+        """
+        self.save_session(silent=True)
+        saving = self.saving_session_thread
+        if saving is not None and not saving.success:
+            self._save_silent = False
+            self.report_save_failure()
+            return saving.backup_path is not None
+        assert self.save_thread is not None
+        self.save_thread.wait()
+        if not self.save_thread.success:
+            self._save_silent = False
+            self.finish_saving()
+            return False
+        self.finish_saving()
+        return True
+
     def report_save_failure(self) -> None:
         """Tells the user when a save failed, and where the work went instead.
 
@@ -1019,7 +1171,10 @@ class ValidationGUI(GUIBase):
                     else "No backup could be written either"
                 ),
             )
-            self.setWindowTitle("Validator (AUTOSAVE FAILED, save manually)")
+            if thread.backup_path is not None:
+                self.show_title("SAVED ON THIS COMPUTER, not in the session")
+                return
+            self.show_title("AUTOSAVE FAILED, save manually")
             self.autosave_timer.setInterval(
                 min(2 * self.autosave_timer.interval(), 60 * 60 * 1000)
             )
@@ -1052,7 +1207,7 @@ class ValidationGUI(GUIBase):
             return
 
         self.save_thread = SaveTrajectoriesThread(
-            self.blobs.blobs_in_video, self.session, self.fragments
+            self.blobs.blobs_in_video, self.session, self.fragments, self.blobs_path
         )
         self.save_thread.finished.connect(self.finish_saving)
 
@@ -1078,7 +1233,19 @@ class ValidationGUI(GUIBase):
             if self._edit_generation == self._save_generation:
                 self.unsaved_changes = False
             self.autosave_timer.setInterval(AUTOSAVE_INTERVAL_MS)
-            self.setWindowTitle("Validator")
+            self.show_title()
+        elif self.save_thread is not None and self.save_thread.error_message:
+            message = self.save_thread.error_message
+            self.save_thread.error_message = None  # reported only once
+            self.show_title("TRAJECTORIES NOT SAVED")
+            if not self._save_silent:
+                QMessageBox.warning(
+                    self,
+                    "Trajectories not saved",
+                    "Your corrections are saved, but the trajectory files still"
+                    f" have the old positions:\n{message}\n\nSave again before"
+                    " using them.",
+                )
 
     def check_unsaved_changes(self) -> None | QMessageBox.StandardButton:
         if not self.unsaved_changes:
@@ -1111,7 +1278,8 @@ class ValidationGUI(GUIBase):
             case QMessageBox.StandardButton.Cancel:
                 return
             case QMessageBox.StandardButton.Save:
-                self.save_session()
+                if not self.save_and_wait():
+                    return
             case QMessageBox.StandardButton.Discard:
                 pass  # override unsaved changes
             case None:
@@ -1140,7 +1308,22 @@ class ValidationGUI(GUIBase):
             if answer != QMessageBox.StandardButton.Ok:
                 return
 
-        loading_thread = LoadSessionObjects(session, self)
+        local_copy = newer_local_copy(session, LoadSessionObjects.path_to_load(session))
+        if local_copy is not None:
+            when = datetime.fromtimestamp(local_copy.stat().st_mtime)
+            answer = QMessageBox.question(
+                self,
+                "Newer corrections found",
+                f"This computer has corrections of {session.session_folder.name}"
+                f" from {when:%d %B, %H:%M} that did not reach the session, for"
+                " example because the drive was disconnected.\n\nUse them?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                local_copy = None
+
+        loading_thread = LoadSessionObjects(session, self, local_copy)
         progress_bar = QProgressDialog(
             "Loading session, please wait...",
             "Close app",
@@ -1251,7 +1434,10 @@ class ValidationGUI(GUIBase):
             self.view_ROIs.setChecked(False)
             self.view_ROIs.setEnabled(False)
 
-        self.setWindowTitle("Validator | " + session.session_folder.name)
+        self.folder_is_missing = False
+        self.show_title()
+        if loading_thread.local_copy is not None:
+            self.unsaved_changes = True  # they are not in the session yet
 
         self.save_action.setEnabled(True)
         self.reset_action.setEnabled(True)
@@ -1449,6 +1635,71 @@ class ValidationGUI(GUIBase):
         self.update_trajectories_range(frames.start, frames.stop)
 
     def merge_selected_blob(self, propagate: bool) -> None:
+        """Leaves one point on an animal that has two.
+
+        That is the selected blob when it has several points, or the selected
+        blob and one that touches it, with or without identity. With
+        `propagate` it goes on in the next frames for as long as they are there
+        and are not bigger than one animal.
+
+        When there is neither, it asks for the identity of the other blob.
+        """
+        frame = self.current_frame_number
+        blobs = self.blobs.blobs_in_video[frame]
+        size = self.errorsExplorer.two_points.size
+        selected = blobs.index(self.selected_blob)
+        names = [
+            " and ".join(f"ID {i}" if i else "no ID" for i in blob.final_identities)
+            or "no point"
+            for blob in blobs
+        ]
+        options: dict[str, tuple[int, ...]] = {}
+        if len(list(self.selected_blob.final_identities)) > 1:
+            options[f"Its own points: {names[selected]}"] = (selected,)
+        for index in touching(blobs, selected):
+            label = f"The piece that touches it: {names[index]}"
+            while label in options:
+                label += " (another one)"
+            options[label] = (selected, index)
+        if not options:
+            self.merge_with_identity(propagate)
+            return
+        labels = list(options)
+        label, ok = QInputDialog.getItem(
+            self, "Merge", "Leave one point for this animal and:", labels, 0, False
+        )
+        if not ok:
+            return
+        indices = options[label]
+        identities = sorted(
+            {i for k in indices for i in blobs[k].final_identities if i}
+        )
+        identity = identities[0] if identities else None
+        if len(identities) > 1:
+            current = self.selected_id if self.selected_id in identities else identity
+            text, ok = QInputDialog.getItem(
+                self,
+                "Merge",
+                "Which ID stays? The other will be missing.",
+                [f"ID {i}" for i in identities],
+                identities.index(current),
+                False,
+            )
+            if not ok:
+                return
+            identity = int(text.removeprefix("ID "))
+        merges = [(frame, manual_case(blobs, indices), identity)]
+        if propagate and size is not None:
+            merges += [
+                (next_frame, case, identity)
+                for next_frame, case in follow(
+                    self.blobs.blobs_in_video, frame, indices, size
+                )
+            ]
+        self.merge_points(merges, f"Merge two points in {len(merges)} frame(s)")
+        self.light_popup.info("Merged", f"Merged in {len(merges)} frame(s).")
+
+    def merge_with_identity(self, propagate: bool) -> None:
         """Merges the selected blob with the one carrying another identity.
 
         Blobs are found by identity rather than by object, because the selected
@@ -1574,7 +1825,8 @@ class ValidationGUI(GUIBase):
             case QMessageBox.StandardButton.Discard:
                 return super().closeEvent(event)
             case QMessageBox.StandardButton.Save:
-                self.save_session(wait=True)
+                if not self.save_and_wait():
+                    return event.ignore()
                 return super().closeEvent(event)
             case QMessageBox.StandardButton.Cancel:
                 return event.ignore()
@@ -1604,6 +1856,7 @@ class ValidationGUI(GUIBase):
                     else:
                         self.unidentified[frame] = True
         self.interpolator.trajectories_have_been_updated()
+        self.errorsExplorer.frames_changed(start, finish)
         if update_errors:
             self.errorsExplorer.update_list_of_errors()
         self.video_player.update()
@@ -1679,9 +1932,12 @@ class SaveTrajectoriesThread(QThread):
         blobs_in_video: list[list[Blob]],
         session: Session,
         list_of_fragments: list[Fragment] | None,
+        blobs_path: Path,
     ) -> None:
         super().__init__()
         self.blobs_in_video = blobs_in_video
+        self.blobs_path = blobs_path
+        self.error_message: str | None = None
         self.fragments = list_of_fragments
         self.session = session
         self.success = False
@@ -1691,7 +1947,13 @@ class SaveTrajectoriesThread(QThread):
 
     def run(self) -> None:
         self.abort = False
+        try:
+            self.save()
+        except Exception as exc:  # noqa: BLE001 - reported in finish_saving
+            logging.error("Failed to save the trajectories: %s", exc)
+            self.error_message = str(exc) or type(exc).__name__
 
+    def save(self) -> None:
         trajectories = produce_output_dict(
             self.blobs_in_video,
             self.session,
@@ -1704,11 +1966,13 @@ class SaveTrajectoriesThread(QThread):
             logging.error("Trajectories could not be produced")
             return
 
-        save_trajectories(
-            self.session.trajectories_folder,
-            trajectories,
-            self.session.trajectories_formats,
-        )
+        # Written here first, so the good files are not open when a drive goes away
+        with TemporaryDirectory(prefix="idtrackerai_") as folder:
+            save_trajectories(
+                Path(folder), trajectories, self.session.trajectories_formats
+            )
+            put_folder(Path(folder), self.session.trajectories_folder)
+        keep_local_copy(self.session, self.blobs_path)
 
         self.progress_changed.emit(self.session.number_of_frames)
         self.success = True

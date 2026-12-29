@@ -28,6 +28,7 @@ from .utils import (
     json_default,
     json_object_hook,
     remove_dir,
+    replace_file,
     resolve_path,
     track,
 )
@@ -466,8 +467,11 @@ class Session:
         dict_to_save.pop("video_paths_n_frames", None)
         dict_to_save.pop("output_dir", None)
         dict_to_save.pop("background_from_segmentation_gui", None)
-        with self.path_to_session.open("w", encoding="utf-8") as file:
+        # Like ListOfBlobs.save: an interrupted save leaves the old file as it was
+        tmp_path = self.path_to_session.with_name(self.path_to_session.name + ".tmp")
+        with tmp_path.open("w", encoding="utf-8") as file:
             json.dump(dict_to_save, file, default=json_default, indent=4)
+        replace_file(tmp_path, self.path_to_session)
 
     @classmethod
     def load(
