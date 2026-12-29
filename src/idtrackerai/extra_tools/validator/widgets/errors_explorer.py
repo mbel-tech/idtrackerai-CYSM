@@ -46,12 +46,20 @@ from .picture_check import (
 )
 from .pingpong import Episode, find_pingpong, spans_to_blank
 from .swaps import find_swaps
+from .two_points import IDS, Case, Run, TwoPoints
 
 FLAG_COLUMN = 4
 PARTNER_ROLE = Qt.ItemDataRole.UserRole + 1
+RUN_ROLE = Qt.ItemDataRole.UserRole + 2
+TWO_POINTS = "2 points"
 ALL = "All"
 ERROR_TYPES = {
     "Dupl": ("duplicates", "duplicate", "One ID is on two animals in the same frame."),
+    TWO_POINTS: (
+        "animals with two points",
+        "animal with two points",
+        "Two points on one animal, or an animal cut in two outlines.",
+    ),
     "Ping-pong": (
         "ping-pongs",
         "ping-pong",
@@ -129,6 +137,11 @@ class ErrorsExplorer(QWidget):
     # list of (identity, start, length) and the description of the edit
     swap_range = Signal(int, int, int, int)
     # identity a, identity b, first frame, last frame (included)
+    merge_points = Signal(list, str)
+    # list of (frame, Case, identity that stays) and the description of the edit
+    give_identity = Signal(list, int, str)
+    # list of (frame, position of the blob), identity, description of the edit
+    show_frame = Signal(int)
     tools_changed = Signal(str)
     # type of error whose tools are shown, empty for none
 
@@ -320,6 +333,41 @@ class ErrorsExplorer(QWidget):
         self.gap_background_btn.setToolTip(self.setup_background_btn.toolTip())
         self.gap_background_btn.clicked.connect(self.make_setup_background)
 
+        self.merge_flagged_btn = QPushButton("Merge all flagged")
+        self.merge_flagged_btn.setToolTip(
+            "Leave one point on every animal of this list that has its Flag"
+            " checked. The flags that are already checked are the safe ones: every"
+            " other identity is on its own animal, and the two pieces together"
+            " are as big as that animal was when whole. Ctrl+Z undoes all of"
+            " them at once."
+        )
+        self.merge_flagged_btn.clicked.connect(self.merge_flagged)
+        self.merge_one_btn = QPushButton("Merge")
+        self.merge_one_btn.setToolTip(
+            "Leave one point on this animal, in all the frames of the row. If"
+            " the pieces have two different IDs, it asks which one stays."
+        )
+        self.merge_one_btn.clicked.connect(self.merge_selected)
+        self.two_animals_btn = QPushButton("Not one animal")
+        self.two_animals_btn.setToolTip(
+            "Take this row off the list until the session is opened again."
+        )
+        self.two_animals_btn.clicked.connect(self.dismiss_two_points)
+
+        self.next_unlabelled_btn = QPushButton("Next with unlabelled animal")
+        self.next_unlabelled_btn.setToolTip(
+            "Go to the next gap where this is the only ID missing and only one"
+            " animal has no ID, close enough to be it."
+        )
+        self.next_unlabelled_btn.clicked.connect(self.select_next_unlabelled)
+        self.give_id_btn = QPushButton("Give it this ID")
+        self.give_id_btn.setToolTip(
+            "Give the missing ID to the animal without one, in the frames of the"
+            " selected gap where there is one. Look at the video first. Ctrl+Z"
+            " undoes it."
+        )
+        self.give_id_btn.clicked.connect(self.give_missing_identity)
+
         self.missing_summary = SummaryLabel()
 
         self.autoselect_errors = QCheckBox("Autoselect first error")
@@ -351,6 +399,7 @@ class ErrorsExplorer(QWidget):
         errors_header.addWidget(self.next_error_btn)
         layout.addLayout(errors_header)
         layout.addLayout(self.make_type_buttons())
+        errors_header.addWidget(self.filters_btn)
         layout.addWidget(self.make_filters())
         layout.addWidget(self.table, stretch=1)
         self.pick_a_row_hint = QLabel(
@@ -374,6 +423,8 @@ class ErrorsExplorer(QWidget):
         self.session: Session | None = None
         self.dismissed_swaps: set[tuple[int, int, int]] = set()
         self.pingpong_episodes: dict[tuple[int, int], Episode] = {}
+        self.dismissed_two_points: set[tuple[str, int, int, int]] = set()
+        self._two_points: TwoPoints | None = None
         self._picture: PictureCheck | None = None
         self._picture_ready = False
 
@@ -396,6 +447,8 @@ class ErrorsExplorer(QWidget):
                 if kind == ALL
                 else f"{ERROR_TYPES[kind][2]}\n\nShow only these errors and their tools."
             )
+            if kind == TWO_POINTS:
+                button.clicked.connect(self.find_two_points)
             button.clicked.connect(lambda _, kind=kind: self.show_type(kind))
             group.addButton(button)
             grid.addWidget(button, index // 4, index % 4)
@@ -406,15 +459,12 @@ class ErrorsExplorer(QWidget):
         self.filters_btn.setCheckable(True)
         self.filters_btn.setArrowType(Qt.ArrowType.RightArrow)
         self.filters_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.filters_btn.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
         self.filters_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.filters_btn.setToolTip("More ways to choose what is listed")
         self.filters_btn.toggled.connect(self.open_filters)
-        grid.addWidget(self.filters_btn, 1, 3)
         for column in range(4):
-            grid.setColumnStretch(column, 1)
+            # The last one has the longest name
+            grid.setColumnStretch(column, 6 if column == 3 else 5)
         return grid
 
     def make_filters(self) -> QWidget:
@@ -436,6 +486,7 @@ class ErrorsExplorer(QWidget):
         """
         tools_for_all = {
             "Dupl": [row_of(self.duplicates_to_missing_btn, self.max_duplication)],
+            TWO_POINTS: [row_of(self.merge_flagged_btn)],
             "Ping-pong": [
                 row_of(QLabel("List"), self.pingpong_speed),
                 row_of(self.pingpong_to_missing_btn, self.setup_background_btn),
@@ -448,6 +499,7 @@ class ErrorsExplorer(QWidget):
                 row_of(QLabel("Vicinity"), self.vicinity_threshold),
                 row_of(self.check_picture, self.gap_background_btn),
                 row_of(self.flag_unambiguous_btn, self.interpolate_flagged_btn),
+                row_of(self.next_unlabelled_btn, self.give_id_btn),
             ],
             "Swap?": [row_of(QLabel("List swaps"), self.min_swap)],
             "No id": [],
@@ -455,6 +507,7 @@ class ErrorsExplorer(QWidget):
         change_id = "Double-click the wrong animal to change its ID."
         tools_for_one = {
             "Dupl": row_of(QLabel(change_id)),
+            TWO_POINTS: row_of(self.merge_one_btn, self.two_animals_btn),
             "Ping-pong": row_of(QLabel(change_id)),
             "Swap?": row_of(self.swap_btn, self.not_a_swap_btn),
             "No id": row_of(QLabel("Double-click the animal to give it an ID.")),
@@ -494,7 +547,9 @@ class ErrorsExplorer(QWidget):
         self.type_buttons[kind].setChecked(True)
         self.hide_other_types()
         self.table.setColumnHidden(0, kind != ALL)
-        self.table.setColumnHidden(FLAG_COLUMN, kind not in (ALL, "Miss id"))
+        self.table.setColumnHidden(
+            FLAG_COLUMN, kind not in (ALL, "Miss id", TWO_POINTS)
+        )
         row = self.table.currentRow()
         if row >= 0 and self.table.isRowHidden(row):
             self.table.setCurrentCell(-1, -1)
@@ -536,6 +591,10 @@ class ErrorsExplorer(QWidget):
             counts[self.table.item(row, 0).text()] += 1
         self.type_buttons[ALL].setText(f"{ALL}  {self.table.rowCount()}")
         for kind, count in counts.items():
+            if kind == TWO_POINTS and not self.two_points_are_listed():
+                self.type_buttons[kind].setText(f"{kind}  ?")
+                self.fix_all_boxes[kind].setTitle(f"All {ERROR_TYPES[kind][0]}")
+                continue
             self.type_buttons[kind].setText(f"{kind}  {count}")
             self.fix_all_boxes[kind].setTitle(f"All {ERROR_TYPES[kind][0]} ({count})")
         filtering = (
@@ -564,6 +623,12 @@ class ErrorsExplorer(QWidget):
         elif kind == "Ping-pong":
             where = self.trajectories[max(0, start - 1) : start + length, identity - 1]
             where = where[~np.isnan(where[:, 0])]
+        elif kind == TWO_POINTS:
+            run = self.table.item(row, 0).data(RUN_ROLE)
+            case = self.two_points.case_of(run, start)
+            if case is not None:
+                blobs = self.list_of_blobs.blobs_in_video[start]
+                where = np.array([blobs[index].centroid for index in case.blobs])
         elif kind == "Swap?":
             pair = [identity - 1, self.swap_partner(row) - 1]
             where = self.trajectories[max(0, start - 1) : start + 1, pair]
@@ -608,6 +673,8 @@ class ErrorsExplorer(QWidget):
         self.duplicated = duplicated
         self.list_of_blobs = blobs
         self.dismissed_swaps.clear()
+        self.dismissed_two_points.clear()
+        self._two_points = None
         self.non_accepted_jumps = np.ones((traj.shape[0] - 1, traj.shape[1]), bool)
         if tracking_intervals is None:
             self.in_tracking_interval = np.ones(len(traj), bool)
@@ -691,6 +758,7 @@ class ErrorsExplorer(QWidget):
         self.table.setRowCount(0)
         self.list_swaps()
         self.list_pingpong()
+        self.list_two_points()
         for error_kind, errors_for_id in self.getErrors().items():
             if error_kind == "No id" and self.hide_no_id.isChecked():
                 continue
@@ -758,6 +826,176 @@ class ErrorsExplorer(QWidget):
             self.table.setItem(0, 2, CustomTableWidgetItem(episode.start))
             self.table.setItem(0, 3, CustomTableWidgetItem(episode.length))
             self.table.setItem(0, FLAG_COLUMN, self.make_flag_item("Ping-pong"))
+
+    @property
+    def two_points(self) -> TwoPoints:
+        """Finds animals with two points. It is made when it is first needed."""
+        if self._two_points is None:
+            self._two_points = TwoPoints(
+                self.list_of_blobs.blobs_in_video, self.trajectories.shape[1]
+            )
+        return self._two_points
+
+    def frames_changed(self, start: int, finish: int) -> None:
+        if self._two_points is not None:
+            self._two_points.changed(start, finish)
+
+    def two_points_are_listed(self) -> bool:
+        return self._two_points is not None and self._two_points.complete
+
+    def find_two_points(self) -> None:
+        """Looks at the outlines of every frame, the first time that it is asked.
+
+        It takes about 10 seconds for 15000 frames, too long to do for each
+        session that is opened. After an edit only the edited frames are done.
+        """
+        if self.two_points_are_listed():
+            return
+        progress = self.progress_dialog(
+            "Looking for animals with two points...", len(self.trajectories)
+        )
+
+        def cancelled(frame: int) -> bool:
+            progress.setValue(frame)
+            return progress.wasCanceled()
+
+        try:
+            self.two_points.update(cancelled)
+        finally:
+            progress.close()
+        self.update_list_of_errors()
+        if not self.two_points_are_listed():
+            self.missing_summary.setText("Cancelled, the list is not complete")
+
+    def list_two_points(self) -> None:
+        """Adds a row for each animal with two points, the safe ones flagged."""
+        if not self.two_points_are_listed():
+            return
+        self.two_points.update()
+        for run in self.two_points.runs():
+            if (run.kind, run.identity, run.other, run.start) in (
+                self.dismissed_two_points
+            ) or not self.keep_error(run.identity, run.length):
+                continue
+            kind = CustomTableWidgetItem(TWO_POINTS)
+            kind.setData(RUN_ROLE, run)
+            identities = CustomTableWidgetItem(run.identity)
+            identities.setText(f"{run.identity} + {run.other or '?'}")
+            identities.setData(PARTNER_ROLE, run.other)
+            flag = self.make_flag_item(TWO_POINTS if run.kind != IDS else "")
+            if run.safe:
+                flag.setCheckState(Qt.CheckState.Checked)
+            self.table.insertRow(0)
+            self.table.setItem(0, 0, kind)
+            self.table.setItem(0, 1, identities)
+            self.table.setItem(0, 2, CustomTableWidgetItem(run.start))
+            self.table.setItem(0, 3, CustomTableWidgetItem(run.length))
+            self.table.setItem(0, FLAG_COLUMN, flag)
+
+    def cases_of(self, run: Run) -> list[tuple[int, Case]]:
+        return [
+            (frame, case)
+            for frame in run.frames
+            if (case := self.two_points.case_of(run, frame)) is not None
+        ]
+
+    def merge_flagged(self) -> None:
+        rows = [
+            self.table.item(row, 0).data(RUN_ROLE)
+            for row in range(self.table.rowCount())
+            if self.table.item(row, 0).text() == TWO_POINTS
+            and self.table.item(row, FLAG_COLUMN).checkState() == Qt.CheckState.Checked
+        ]
+        merges = [
+            (frame, case, run.identity)
+            for run in rows
+            for frame, case in self.cases_of(run)
+        ]
+        if not merges:
+            self.missing_summary.setText("No animal with two points is flagged")
+            return
+        self.merge_points.emit(merges, f"Merge {len(rows)} animals with two points")
+        # The signal rebuilds the list, which clears the summary, so set it last.
+        self.missing_summary.setText(
+            f"Merged {len(rows)} rows ({len(merges)} frames). Ctrl+Z undoes them"
+        )
+
+    def selected_run(self) -> Run | None:
+        row = self.table.currentRow()
+        if row < 0 or self.table.item(row, 0).text() != TWO_POINTS:
+            self.missing_summary.setText(f"Select a {TWO_POINTS} row first")
+            return None
+        return self.table.item(row, 0).data(RUN_ROLE)
+
+    def merge_selected(self) -> None:
+        run = self.selected_run()
+        if run is None:
+            return
+        identity = run.identity
+        if run.kind == IDS:
+            choice, ok = QInputDialog.getItem(
+                self,
+                "Merge",
+                f"This animal has IDs {run.identity} and {run.other} in"
+                f" {len(run.frames)} frames.\nThe other one will be missing"
+                " there. Which one stays?",
+                [f"ID {run.identity}", f"ID {run.other}"],
+                0,
+                False,
+            )
+            if not ok:
+                return
+            identity = int(choice.removeprefix("ID "))
+        merges = [(frame, case, identity) for frame, case in self.cases_of(run)]
+        self.merge_points.emit(merges, f"Merge the two points of ID {identity}")
+        self.missing_summary.setText(
+            f"Merged ID {identity} in {len(merges)} frames. Ctrl+Z undoes it"
+        )
+
+    def dismiss_two_points(self) -> None:
+        run = self.selected_run()
+        if run is not None:
+            self.dismissed_two_points.add(
+                (run.kind, run.identity, run.other, run.start)
+            )
+            self.update_list_of_errors()
+
+    def select_next_unlabelled(self) -> None:
+        """Selects the next gap that an animal without identity can fill."""
+        n_rows, current = self.table.rowCount(), self.table.currentRow()
+        for step in range(1, n_rows + 1):
+            row = (current + step) % n_rows
+            gap = None if self.table.isRowHidden(row) else self.miss_id_gap(row)
+            if gap is None:
+                continue
+            found = self.two_points.unlabelled_in_gap(self.trajectories, *gap)
+            if found:
+                self.table.selectRow(row)
+                self.cell_clicked(row, 0)
+                self.show_frame.emit(found[0][0])
+                self.missing_summary.setText(
+                    f"ID {gap[0]}: an animal without ID in {len(found)} of"
+                    f" {gap[2]} frames, from frame {found[0][0]}"
+                )
+                return
+        self.missing_summary.setText("No gap in the list has one")
+
+    def give_missing_identity(self) -> None:
+        row = self.table.currentRow()
+        gap = None if row < 0 else self.miss_id_gap(row)
+        if gap is None:
+            self.missing_summary.setText("Select a Miss id row first")
+            return
+        found = self.two_points.unlabelled_in_gap(self.trajectories, *gap)
+        if not found:
+            self.missing_summary.setText("This gap has no single animal without ID")
+            return
+        self.give_identity.emit(
+            found, gap[0], f"Give ID {gap[0]} to an animal without ID"
+        )
+        self.missing_summary.setText(
+            f"Gave ID {gap[0]} in {len(found)} of {gap[2]} frames. Ctrl+Z undoes it"
+        )
 
     def forget_picture(self) -> None:
         self._picture = None
@@ -967,14 +1205,14 @@ class ErrorsExplorer(QWidget):
 
     @staticmethod
     def make_flag_item(error_kind: str) -> QTableWidgetItem:
-        """The "Flag" cell of a row: a checkbox for Miss id, empty for the rest.
+        """The "Flag" cell of a row: a checkbox for what can be done in bulk.
 
-        Only a Miss id gap can be filled with a straight line, so only those
-        rows get something to check.
+        That is filling a Miss id gap with a straight line, and merging the two
+        points of one animal. It is empty for the rest.
         """
         item = QTableWidgetItem()
         flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if error_kind == "Miss id":
+        if error_kind in ("Miss id", TWO_POINTS):
             flags |= Qt.ItemFlag.ItemIsUserCheckable
             item.setCheckState(Qt.CheckState.Unchecked)
         item.setFlags(flags)

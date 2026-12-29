@@ -35,6 +35,13 @@ and not present in upstream idtracker.ai. They are described at length in
 Validator changes
 -----------------
 
+- A drive that disconnects no longer costs work: the Validator saves in the home
+  folder at once and in the session when the drive is back, never leaves a file
+  half written, and waits for the trajectory files before it closes a session.
+- ``2 points`` rows list the animals that have two points or were cut in two
+  outlines, and merge the safe ones together. ``Merge with...`` accepts pieces
+  without identity and follows the animal. A gap with a single animal without
+  identity can be given the missing one.
 - New ``Swap with...``, ``Extend...`` and ``Merge with...`` operations in the
   double-click dialog, backed by new ``Blob.swap_identity()``,
   ``Blob.propagate_swap_identity()`` and ``ListOfBlobs.merge_blobs()``.

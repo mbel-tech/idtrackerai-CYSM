@@ -1,6 +1,8 @@
 import json
 import logging
+import os
 import re
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -141,6 +143,26 @@ def load_toml(path: Path, name: str | None = None) -> dict:
         return toml_dict
     except Exception as exc:
         raise IdtrackeraiError(f"Could not read toml file {path}") from exc
+
+
+def replace_file(written: Path, target: Path) -> None:
+    """Puts a file that has just been written in the place of another one.
+
+    What was written reaches the drive first. An antivirus or a backup program
+    can have either file open for a moment, which on Windows makes this fail, so
+    it is tried for two seconds.
+    """
+    with written.open("rb+") as file:
+        os.fsync(file.fileno())
+    for attempt in range(10):
+        try:
+            os.replace(written, target)
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.2)
+        else:
+            return
 
 
 def create_dir(path: Path, remove_existing=False):

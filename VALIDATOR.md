@@ -22,9 +22,12 @@ that.
 | **Ctrl+Z** | Undoes the last edit. Twenty deep, in memory, gone when you close the Validator. |
 | **Swap with…** | Exchanges two identities along a fragment, instead of renaming one. |
 | **Extend…** | Repeats the clicked centroid over the next N frames. |
-| **Merge with…** | Rebuilds one blob from two, for an animal segmentation split in two. |
+| **Merge with…** | Leaves one point on an animal that has two, or that segmentation cut in two. |
+| **2 points** | Lists every animal with two points; merges the safe ones together, with one undo. |
+| **Next with unlabelled animal** | Goes to a gap where one animal without ID can only be the missing one; **Give it this ID** names it. |
 | **Autosave** | Saves by itself every five minutes, with no dialogs. |
 | **Backup on failure** | A save that fails writes to `~/idtrackerai_backups/<session>/` instead of losing the work. |
+| **Drive that disconnects** | Noticed within 5 seconds: the work is saved at home at once, and in the session when the drive is back. |
 | **Set Presence Interval** | Right-click an identity's colour. Frames outside the interval stop counting as "Miss id" errors. |
 | **Min duration** | Hides errors shorter than N frames. |
 | **Filter pair** | Shows only errors belonging to two chosen identities. |
@@ -49,7 +52,18 @@ The save is now wrapped. If it fails, the session and the blobs are written to
 and where the work went. If the backup fails too you are told that as well,
 and told not to close the Validator, because the work is still in memory.
 
-To resume from a backup, copy `session.json` and `list_of_blobs.pickle` back
+**When the drive goes away**, which external drives do for a moment, the
+Validator notices within 5 seconds, says so in its title, and saves the work in
+the home folder. It saves it in the session as soon as the drive is back. After
+every save of a session on another drive a copy is also kept in
+`~/idtrackerai_backups/<session folder>_<when it was tracked>/`. If that copy
+has corrections that never reached the session, they are offered when the
+session is opened. `session.json`, the blobs and the trajectories are written
+with another name and moved into place, so a drop in the middle of a save leaves
+the previous files whole. Closing or changing session waits for the trajectory
+files, and stays open if they could not be written.
+
+To resume from a backup by hand, copy `session.json` and `list_of_blobs.pickle` back
 into the original session folder once the drive is available again.
 
 **The Validator saves by itself every five minutes.** Autosaves are silent: no
@@ -113,7 +127,31 @@ It uses the same `ListOfBlobs.add_centroid` as everything else, so a frame that
 already has a blob there gets a centroid added to it, and a frame with no blobs
 gets a new user-added one.
 
+### Animals with two points
+
+Segmentation can cut one animal in two outlines, and an interpolated ID can end
+up next to the point that the outline already had. **2 points** in the list of
+errors looks for both. The search takes about 10 seconds, so it only starts when
+the button is pressed; afterwards only edited frames are looked at again.
+
+Rows whose **Flag** is already ticked are the safe ones, and **Merge all
+flagged** does them all as one undoable edit. A row is safe only if every other
+identity is on its own outline, the two pieces together are as big as the same
+animal when it is whole (within 25%), and merging leaves no step in the path
+longer than 0.35 animal lengths. Everything else is for the user to look at:
+**Merge** does the selected row and **Not one animal** hides it. Rows with two
+different IDs are never flagged; **Merge** asks which one stays.
+
+In the same way, **Next with unlabelled animal** (with the "Miss id" tools) goes
+to the next gap where only that ID is missing and only one animal has none.
+Nothing changes until **Give it this ID** is pressed.
+
 ### Merge with…
+
+It first offers the outline's own points, when it has several, and the outlines
+that touch it, with or without ID. With "Propagate action" it follows them for
+as long as they are there and together are no bigger than one animal. If there
+is nothing of the kind it asks for the other identity, as described below.
 
 **Rebuilds one blob from two.** Segmentation splits an animal often enough — a
 fish whose tail falls below the intensity threshold, one partly behind a
@@ -444,6 +482,8 @@ error.
 | `extra_tools/validator/widgets/length_calibrator.py` | Preview line, delete-by-row, numeric distance prompt |
 | `extra_tools/validator/widgets/video_info.py` | New — the Video Info tab |
 | `blob.py` | `swap_identity`, `propagate_swap_identity` |
+| `extra_tools/validator/widgets/two_points.py` | Finds animals with two points and unlabelled animals; no Qt |
+| `extra_tools/validator/safe_files.py` | Whole-or-nothing file copies and the copy in the home folder; no Qt |
 | `list_of_blobs.py` | `merge_blobs`, `remove_identity`, `swap_identities`, `save(verbose=…)` |
 | `session.py` | `presence_intervals` |
 | `GUI_tools/widgets_utils/canvas.py` | `move_event` signal, mouse tracking |
