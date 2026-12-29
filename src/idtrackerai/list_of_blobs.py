@@ -1,7 +1,7 @@
 import logging
-import os
 import pickle
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import suppress
 from io import BytesIO
 from itertools import chain, pairwise, product
 from multiprocessing import Pool
@@ -18,6 +18,7 @@ from .utils import (
     clean_attrs,
     deprecated,
     open_track,
+    replace_file,
     resolve_path,
     setup_logging_queue,
     track,
@@ -107,9 +108,11 @@ class ListOfBlobs:
 
             with open_track(tmp_path, "wb", verbose=verbose) as file:
                 pickle.dump(self, file, protocol=pickle.HIGHEST_PROTOCOL)
-            os.replace(tmp_path, file_path)
+            replace_file(tmp_path, file_path)
         except BaseException:
-            tmp_path.unlink(missing_ok=True)
+            # The drive can be gone, and the error to report is the first one
+            with suppress(OSError):
+                tmp_path.unlink(missing_ok=True)
             raise
         finally:
             self.reconnect()
