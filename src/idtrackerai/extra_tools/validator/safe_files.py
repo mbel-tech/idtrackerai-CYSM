@@ -9,7 +9,9 @@ on another drive is also kept in the home folder.
 import logging
 import shutil
 from contextlib import suppress
+from datetime import datetime
 from pathlib import Path
+from zlib import crc32
 
 from idtrackerai.utils import replace_file
 
@@ -46,12 +48,20 @@ def put_folder(source: Path, target: Path) -> None:
 
 
 def local_folder(session) -> Path:
-    """Where the copies of a session go: its name and when it was tracked."""
+    """Where the copies of a session go.
+
+    The name says which session it is and when it was tracked. A session that was
+    copied to another folder has both the same, so the last part comes from its
+    path, without the letter of the drive because that one can change.
+    """
     name = session.session_folder.name
     timer = (getattr(session, "timers", None) or {}).get("Tracking session")
     start = getattr(timer, "start_time", None)
     if start is not None:
         name += f"_{start:%Y%m%d_%H%M%S}"
+    path = session.session_folder.absolute()
+    where = "/".join(path.parts[1:]).lower() + f"|{session.number_of_frames}"
+    name += f"_{crc32(where.encode()):08x}"
     return Path.home() / LOCAL_COPIES / name
 
 
@@ -88,6 +98,16 @@ def newer_local_copy(session, blobs_path: Path) -> Path | None:
     except OSError:
         return copy
     return copy if copied > saved + SAME_TIME else None
+
+
+def put_aside(copy: Path) -> None:
+    """Keeps a copy that was not wanted where the next save does not replace it."""
+    folder = copy.parent
+    aside = folder.with_name(f"{folder.name}_not_used_{datetime.now():%m%d_%H%M%S}")
+    try:
+        folder.rename(aside)
+    except OSError as exc:
+        logging.warning("%s could not be renamed: %s", folder, exc)
 
 
 def is_reachable(folder: Path) -> bool:
