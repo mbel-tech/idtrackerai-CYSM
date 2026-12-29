@@ -34,6 +34,8 @@ MIN_WHOLE = 5
 "Frames in which it has to be whole for the measurement to count."
 MAX_STEP = 0.35
 "Animal lengths that a safe merge can leave between two frames."
+WORSE = 0.1
+"Animal lengths that a safe merge can add to the step between two frames."
 MAX_HOLE = 3
 "Frames without the case that do not end a run."
 
@@ -306,10 +308,12 @@ class TwoPoints:
             run.safe = run.safe and self.is_smooth(run)
         return runs
 
-    def position(self, frame: int, identity: int) -> np.ndarray | None:
+    def position(
+        self, frame: int, identity: int, merged: bool = True
+    ) -> np.ndarray | None:
         """Where an identity is, or where it would be after a safe merge."""
         blobs = self.blobs_in_video[frame]
-        for case in self.cases[frame]:
+        for case in self.cases[frame] if merged else ():
             if case.identity == identity and self.is_safe(frame, case):
                 return middle_of([blobs[index] for index in case.blobs])
         places = [
@@ -337,7 +341,14 @@ class TwoPoints:
             there = self.position(outside, run.identity)
             if here is None or there is None:
                 continue
-            if np.linalg.norm(here - there) > MAX_STEP * self.size.length:
+            step = np.linalg.norm(here - there)
+            if step > MAX_STEP * self.size.length:
+                return False
+            here = self.position(inside, run.identity, merged=False)
+            there = self.position(outside, run.identity, merged=False)
+            if here is None or there is None:
+                continue
+            if step > np.linalg.norm(here - there) + WORSE * self.size.length:
                 return False
         return True
 

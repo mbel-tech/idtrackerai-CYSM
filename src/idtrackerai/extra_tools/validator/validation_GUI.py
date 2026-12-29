@@ -52,6 +52,7 @@ from .safe_files import (
     keep_local_copy,
     local_folder,
     newer_local_copy,
+    put_aside,
     put_folder,
 )
 from .widgets import (
@@ -1041,7 +1042,9 @@ class ValidationGUI(GUIBase):
             self.light_popup.warning(
                 "Drive missing",
                 f"{folder.anchor} cannot be reached. Your corrections are kept on"
-                " this computer. They are saved in the session when it is back.",
+                " this computer. They are saved in the session when it is back. If it"
+                " comes back with another letter, open the session from there and"
+                " they are offered.",
             )
         else:
             logging.info("The session folder is back: %s", folder)
@@ -1321,6 +1324,7 @@ class ValidationGUI(GUIBase):
                 QMessageBox.StandardButton.Yes,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                put_aside(local_copy)
                 local_copy = None
 
         loading_thread = LoadSessionObjects(session, self, local_copy)

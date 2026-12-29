@@ -26,7 +26,7 @@ that.
 | **2 points** | Lists every animal with two points; merges the safe ones together, with one undo. |
 | **Next with unlabelled animal** | Goes to a gap where one animal without ID can only be the missing one; **Give it this ID** names it. |
 | **Autosave** | Saves by itself every five minutes, with no dialogs. |
-| **Backup on failure** | A save that fails writes to `~/idtrackerai_backups/<session>/` instead of losing the work. |
+| **Backup on failure** | A save that fails writes to `~/idtrackerai_backups/` instead of losing the work. |
 | **Drive that disconnects** | Noticed within 5 seconds: the work is saved at home at once, and in the session when the drive is back. |
 | **Set Presence Interval** | Right-click an identity's colour. Frames outside the interval stop counting as "Miss id" errors. |
 | **Min duration** | Hides errors shorter than N frames. |
@@ -48,7 +48,7 @@ nothing had been written. Session folders live on network drives and synced
 folders that disconnect without warning, so this is not hypothetical.
 
 The save is now wrapped. If it fails, the session and the blobs are written to
-`~/idtrackerai_backups/<session name>/` instead, and you are told what failed
+`~/idtrackerai_backups/<session folder>_<when it was tracked>_<code>/` instead, and you are told what failed
 and where the work went. If the backup fails too you are told that as well,
 and told not to close the Validator, because the work is still in memory.
 
@@ -56,9 +56,10 @@ and told not to close the Validator, because the work is still in memory.
 Validator notices within 5 seconds, says so in its title, and saves the work in
 the home folder. It saves it in the session as soon as the drive is back. After
 every save of a session on another drive a copy is also kept in
-`~/idtrackerai_backups/<session folder>_<when it was tracked>/`. If that copy
+the same place. The code comes from the path without the drive letter, so a
+session copied to another folder has its own. If that copy
 has corrections that never reached the session, they are offered when the
-session is opened. `session.json`, the blobs and the trajectories are written
+session is opened; a copy that is not wanted is renamed, not deleted. `session.json`, the blobs and the trajectories are written
 with another name and moved into place, so a drop in the middle of a save leaves
 the previous files whole. Closing or changing session waits for the trajectory
 files, and stays open if they could not be written.
@@ -138,7 +139,7 @@ Rows whose **Flag** is already ticked are the safe ones, and **Merge all
 flagged** does them all as one undoable edit. A row is safe only if every other
 identity is on its own outline, the two pieces together are as big as the same
 animal when it is whole (within 25%), and merging leaves no step in the path
-longer than 0.35 animal lengths. Everything else is for the user to look at:
+longer than 0.35 animal lengths, nor one more than 0.1 longer than before. Everything else is for the user to look at:
 **Merge** does the selected row and **Not one animal** hides it. Rows with two
 different IDs are never flagged; **Merge** asks which one stays.
 

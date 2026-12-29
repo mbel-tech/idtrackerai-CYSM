@@ -41,6 +41,7 @@ def session(tmp_path):
         session_folder=folder,
         path_to_session=folder / "session.json",
         timers={"Tracking session": timer},
+        number_of_frames=20,
     )
 
 
@@ -124,6 +125,31 @@ class TestFiles:
         first = local_folder(session)
         session.timers["Tracking session"].start_time = datetime(2026, 2, 3)
         assert local_folder(session) != first
+
+    def test_a_session_copied_to_another_folder(self, home, session, tmp_path):
+        from idtrackerai.extra_tools.validator.safe_files import local_folder
+
+        first = local_folder(session)
+        session.session_folder = tmp_path / "other" / "session_x"
+        assert local_folder(session) != first
+
+    def test_the_letter_of_the_drive_can_change(self, home, session):
+        from idtrackerai.extra_tools.validator.safe_files import local_folder
+
+        folders = set()
+        for drive in "DE":
+            session.session_folder = Path(f"{drive}:/data/session_x")
+            folders.add(local_folder(session))
+        assert len(folders) == (1 if os.name == "nt" else 2)
+
+    def test_an_unwanted_copy_is_kept(self, home, session):
+        from idtrackerai.extra_tools.validator import safe_files
+
+        copy = safe_files.local_folder(session) / "list_of_blobs.pickle"
+        safe_files.put_file(session.session_folder / "list_of_blobs.pickle", copy)
+        safe_files.put_aside(copy)
+        assert not copy.exists()
+        assert len(list(home.rglob("*_not_used_*/list_of_blobs.pickle"))) == 1
 
     def test_no_copy_on_the_same_drive(self, home, session):
         from idtrackerai.extra_tools.validator.safe_files import keep_local_copy
