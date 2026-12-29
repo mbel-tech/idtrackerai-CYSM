@@ -53,7 +53,6 @@ def test_three_jumps_make_an_episode():
     traj = flipping([(100, 102), (106, N_FRAMES - 1)])
     (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
     assert episode.identity == 1
-    assert (episode.before, episode.after) == (99, 106)
     assert episode.stays == ((100, 102), (103, 105))
     assert (episode.start, episode.length, episode.n_jumps) == (100, 6, 3)
 
@@ -93,97 +92,6 @@ def test_other_identity_is_reported_with_its_own_number():
     (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
     assert episode.identity == 2
     assert len(episode.stays) == 5
-
-
-def at_home_only(traj):
-    """A picture in which only HOME has an animal."""
-
-    def has_animal(identity, first, last):
-        return bool(np.allclose(traj[first : last + 1, identity - 1], HOME))
-
-    return has_animal
-
-
-def test_without_the_picture_the_whole_episode_goes():
-    traj = flipping([(100, 102), (106, 108)])
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(episode, traj, THRESHOLD)
-    assert spans == [(1, 100, 9)]
-    assert not by_picture
-
-
-def test_the_picture_keeps_the_stays_on_the_animal():
-    traj = flipping([(100, 102), (106, 108)])
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(
-        episode, traj, THRESHOLD, at_home_only(traj)
-    )
-    assert spans == [(1, 100, 3), (1, 106, 3)]
-    assert by_picture
-
-
-def test_two_real_animals_cannot_be_told_apart():
-    # it ends on the other animal: which of the two is it?
-    traj = flipping([(100, 102), (106, N_FRAMES - 1)])
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(
-        episode, traj, THRESHOLD, lambda *_: True
-    )
-    assert spans == [(1, 100, 6)]
-    assert not by_picture
-
-
-def test_visits_to_another_animal_from_the_one_it_starts_and_ends_on():
-    traj = flipping([(100, 102), (106, 108)])
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(
-        episode, traj, THRESHOLD, lambda *_: True
-    )
-    assert spans == [(1, 100, 3), (1, 106, 3)]
-    assert by_picture
-
-
-def test_an_empty_spot_before_and_after_leaves_no_anchor():
-    # two animals in the picture, but before and after it is on neither
-    traj = flipping([(100, 102), (106, 108)])
-    third = np.array([900.0, 900.0])
-    traj[:100, 0] = third
-    traj[109:, 0] = third
-
-    def has_animal(identity, first, last):
-        return not np.allclose(traj[first, identity - 1], third)
-
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    assert (episode.before, episode.after) == (99, 109)
-    spans, by_picture = pingpong.spans_to_blank(episode, traj, THRESHOLD, has_animal)
-    assert spans == [(1, 100, 9)]
-    assert not by_picture
-
-
-def test_nothing_anywhere_blanks_every_stay():
-    traj = flipping([(100, 102), (106, 108)])
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(
-        episode, traj, THRESHOLD, lambda *_: False
-    )
-    assert spans == [(1, 100, 3), (1, 103, 3), (1, 106, 3)]
-    assert by_picture
-
-
-def test_a_swimming_animal_is_followed_through_the_episode():
-    traj = still()
-    traj[:, 0, 0] = 100 + 5 * np.arange(N_FRAMES)  # 5 px per frame
-    real = traj.copy()
-    for first in (100, 106):
-        traj[first : first + 3, 0] = OTHER
-
-    def has_animal(identity, first, last):
-        return bool(np.allclose(traj[first : last + 1], real[first : last + 1]))
-
-    (episode,) = pingpong.find_pingpong(traj, THRESHOLD)
-    spans, by_picture = pingpong.spans_to_blank(episode, traj, THRESHOLD, has_animal)
-    assert spans == [(1, 100, 3), (1, 106, 3)]
-    assert by_picture
 
 
 # ---------------------------------------------------------------- Validator
@@ -273,22 +181,13 @@ class TestInTheValidator:
         explorer.pingpong_speed.setValue(0)
         assert explorer.rows_of("Ping-pong") == []
 
-    def test_without_a_background_the_whole_episode_goes(self, gui):
+    def test_without_a_background_nothing_is_removed(self, gui):
         explorer = gui.errorsExplorer
         before = gui.trajectories.copy()
         explorer.pingpong_to_missing_btn.click()
-        expected = before.copy()
-        expected[500:515, 0] = np.nan
-        np.testing.assert_array_equal(gui.trajectories, expected)
-        assert explorer.rows_of("Ping-pong") == []
-        assert (
-            "0 by the picture, 1 whole, 0 whole with" in explorer.missing_summary.text()
-        )
-        assert "no background" in explorer.missing_summary.text()
-        assert len(gui.undo_manager.stack) == 1
-        gui.undo_manager.undo()
         np.testing.assert_array_equal(gui.trajectories, before)
-        assert explorer.rows_of("Ping-pong") == [(1, 500, 15)]
+        assert "no background" in explorer.missing_summary.text()
+        assert gui.undo_manager.stack == []
 
     def test_the_picture_keeps_the_positions_on_the_animal(self, gui):
         explorer = gui.errorsExplorer
@@ -299,14 +198,62 @@ class TestInTheValidator:
         for first, last in FLIPS:
             expected[first : last + 1, 0] = np.nan
         np.testing.assert_array_equal(gui.trajectories, expected)
-        assert (
-            "1 by the picture, 0 whole, 0 whole with a duplication; 9 frames"
-            in explorer.missing_summary.text()
-        )
+        assert "9 positions on no animal" in explorer.missing_summary.text()
         assert explorer.rows_of("Ping-pong") == []
         assert len(gui.undo_manager.stack) == 1
         gui.undo_manager.undo()
         np.testing.assert_array_equal(gui.trajectories, before)
+
+    def test_flips_between_real_animals_are_left(self, gui):
+        explorer = gui.errorsExplorer
+        self.use_picture(explorer)
+        for first, last in FLIPS:
+            for frame in range(first, last + 1):
+                gui.blobs.remove_identity(frame, 1)
+                gui.blobs.remove_identity(frame, 3)
+                gui.blobs.add_blob(frame, PLACES[2], 1)
+        gui.update_trajectories_range(0, gui.n_frames)
+        explorer.update_list_of_errors()
+        before = gui.trajectories.copy()
+        explorer.pingpong_to_missing_btn.click()
+        np.testing.assert_array_equal(gui.trajectories, before)
+        assert explorer.rows_of("Ping-pong") == [(1, 500, 15)]
+        assert "1 rows are left for you" in explorer.missing_summary.text()
+
+    def test_a_jump_onto_an_animal_is_kept(self, gui):
+        explorer = gui.errorsExplorer
+        self.use_picture(explorer)
+        for frame in range(800, 806):
+            gui.blobs.remove_identity(frame, 1)
+            # an animal for three frames, then an empty spot far from it
+            gui.blobs.add_blob(frame, PLACES[2] if frame < 803 else EMPTY, 1)
+        gui.update_trajectories_range(0, gui.n_frames)
+        explorer.jumps_th.setValue(5)
+        explorer.update_list_of_errors()
+        assert any(row[1] == 800 for row in explorer.rows_of("Jump"))
+        explorer.jumps_to_missing_btn.click()
+        assert not np.isnan(gui.trajectories[800:803, 0]).any()
+        assert np.isnan(gui.trajectories[803:806, 0]).all()
+
+    def test_a_duplicate_keeps_the_only_position_on_an_animal(self, gui):
+        explorer = gui.errorsExplorer
+        self.use_picture(explorer)
+        for frame in range(200, 230):
+            gui.blobs.add_blob(frame, (400.0, 420.0), 1)  # nothing there
+        for frame in range(300, 330):
+            gui.blobs.add_blob(frame, PLACES[1], 1)  # on animal 2
+        gui.update_trajectories_range(0, gui.n_frames)
+        explorer.update_list_of_errors()
+        assert explorer.rows_of("Dupl") == [(1, 200, 30), (1, 300, 30)]
+        explorer.duplicates_to_missing_btn.click()
+        np.testing.assert_allclose(gui.trajectories[200:230, 0], [PLACES[0]] * 30)
+        assert np.isnan(gui.trajectories[300:330, 0]).all()
+        np.testing.assert_allclose(gui.trajectories[300:330, 1], [PLACES[1]] * 30)
+        assert explorer.rows_of("Dupl") == []
+        assert "30 frames set to miss ID, 30" in explorer.missing_summary.text()
+        assert len(gui.undo_manager.stack) == 1
+        gui.undo_manager.undo()
+        assert explorer.rows_of("Dupl") == [(1, 200, 30), (1, 300, 30)]
 
     def test_the_pair_filter_is_respected(self, gui):
         explorer = gui.errorsExplorer
@@ -318,22 +265,17 @@ class TestInTheValidator:
         np.testing.assert_array_equal(gui.trajectories, before)
         assert "No ping-pong" in explorer.missing_summary.text()
 
-    def test_an_episode_on_a_duplication_goes_whole_from_both_blobs(self, gui):
+    def test_an_episode_on_a_duplication_is_left(self, gui):
         explorer = gui.errorsExplorer
         self.use_picture(explorer)
         for frame in range(503, 506):
             gui.blobs.add_blob(frame, (400.0, 420.0), 1)
         gui.update_trajectories_range(0, gui.n_frames)
         explorer.update_list_of_errors()
-        (row,) = explorer.rows_of("Ping-pong")
+        before = gui.trajectories.copy()
         explorer.pingpong_to_missing_btn.click()
-        identity, start, length = row
-        assert np.isnan(gui.trajectories[start : start + length, 0]).all()
-        assert not gui.duplicated[:, 0].any()
-        assert not np.isnan(gui.trajectories[:start, 0]).any()
-        assert "1 whole with a duplication" in explorer.missing_summary.text()
-        assert explorer.rows_of("Ping-pong") == []
-        assert explorer.rows_of("Dupl") == []
+        np.testing.assert_array_equal(gui.trajectories, before)
+        assert "1 touch a duplicate" in explorer.missing_summary.text()
 
     def flagged(self, explorer) -> list[tuple[int, int, int]]:
         return sorted(explorer.flagged_gaps())

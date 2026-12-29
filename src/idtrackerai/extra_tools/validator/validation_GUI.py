@@ -508,6 +508,7 @@ class ValidationGUI(GUIBase):
             self.interpolator.batch_interpolate
         )
         self.errorsExplorer.set_missing.connect(self.set_missing)
+        self.errorsExplorer.remove_points.connect(self.remove_points)
         self.errorsExplorer.swap_range.connect(self.swap_range)
         self.errorsExplorer.merge_points.connect(self.merge_points)
         self.errorsExplorer.give_identity.connect(self.give_identity)
@@ -889,6 +890,26 @@ class ValidationGUI(GUIBase):
             raise
         self.undo_manager._push(description, snapshot)
         # While interpolating, the list of errors waits for the interpolation
+        self.update_trajectories_range(
+            frames[0], frames[-1] + 1, update_errors=not self.interpolator.isEnabled()
+        )
+        logging.info(description)
+
+    def remove_points(
+        self, points: list[tuple[int, int, tuple[float, float]]], description: str
+    ) -> None:
+        """Removes single points `(frame, identity, centroid)`, as one undoable edit."""
+        if not points:
+            return
+        frames = sorted({frame for frame, _, _ in points})
+        snapshot = FramesSnapshot(self.blobs, frames)
+        try:
+            for frame, identity, centroid in points:
+                self.blobs.remove_centroid(frame, centroid, identity)
+        except Exception:
+            snapshot.restore()
+            raise
+        self.undo_manager._push(description, snapshot)
         self.update_trajectories_range(
             frames[0], frames[-1] + 1, update_errors=not self.interpolator.isEnabled()
         )

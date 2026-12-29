@@ -34,7 +34,7 @@ from pathlib import Path
 from idtrackerai import ListOfBlobs, Session
 from idtrackerai.GUI_tools import get_icon, key_event_modifier
 
-from .cleanup import away_spans
+from .cleanup import as_spans, away_spans, split_into_stays
 from .gaps import find_gap_anchors, gap_is_unambiguous, interpolate_gap
 from .picture_check import (
     RADIUS_IN_BODY_LENGTHS,
@@ -44,7 +44,7 @@ from .picture_check import (
     background_of,
     build_background,
 )
-from .pingpong import Episode, find_pingpong, spans_to_blank
+from .pingpong import find_pingpong
 from .swaps import find_swaps
 from .two_points import IDS, Case, Run, TwoPoints
 
@@ -134,6 +134,7 @@ class ErrorsExplorer(QWidget):
     interpolate_all_flagged = Signal(list)
     # list of (identity, start, length), identity counted from 1
     set_missing = Signal(list, str)
+    remove_points = Signal(list, str)
     # list of (identity, start, length) and the description of the edit
     swap_range = Signal(int, int, int, int)
     # identity a, identity b, first frame, last frame (included)
@@ -280,16 +281,18 @@ class ErrorsExplorer(QWidget):
         self.jumps_to_missing_btn = QPushButton("Set jump to miss ID")
         self.jumps_to_missing_btn.setToolTip(
             "For every Jump in the list, remove the positions of that identity"
-            " from the jump until it is back where it was. This assumes that it"
-            " was right before the jump. Jumps with no return stay in the list. Ctrl+Z undoes all of them at once."
+            " from the jump until it is back where it was. Positions where the"
+            " picture shows an animal are kept, and so are jumps with no return."
+            " Ctrl+Z undoes all of them at once."
         )
         self.jumps_to_missing_btn.clicked.connect(self.jumps_to_missing)
 
         self.duplicates_to_missing_btn = QPushButton("Set duplicates to miss ID")
         self.duplicates_to_missing_btn.setToolTip(
-            "Remove both positions of every duplication in the list that is"
-            " longer than this number of frames. Ctrl+Z undoes all of them at"
-            " once."
+            "For every duplication in the list that is longer than this number"
+            " of frames: if the picture shows an animal under only one of the"
+            " positions, keep that one, otherwise remove both. Ctrl+Z undoes"
+            " all of them at once."
         )
         self.duplicates_to_missing_btn.clicked.connect(self.duplicates_to_missing)
         self.max_duplication = QSpinBox()
@@ -313,9 +316,9 @@ class ErrorsExplorer(QWidget):
         self.pingpong_to_missing_btn = QPushButton("Set ping-pong to miss ID")
         self.pingpong_to_missing_btn.setToolTip(
             "For every Ping-pong in the list, remove the positions where the"
-            " picture shows no animal. If the identity was flipping between"
-            " two real animals, or there is no background to compare with,"
-            " remove it from the first jump to the last. Ctrl+Z undoes all of"
+            " picture shows no animal. Every frame is looked at. Positions on"
+            " an animal are kept: if the identity flips between two real"
+            " animals, the row stays in the list for you. Ctrl+Z undoes all of"
             " them at once."
         )
         self.pingpong_to_missing_btn.clicked.connect(self.pingpong_to_missing)
@@ -422,7 +425,6 @@ class ErrorsExplorer(QWidget):
         self.in_tracking_interval: np.ndarray
         self.session: Session | None = None
         self.dismissed_swaps: set[tuple[int, int, int]] = set()
-        self.pingpong_episodes: dict[tuple[int, int], Episode] = {}
         self.dismissed_two_points: set[tuple[str, int, int, int]] = set()
         self._two_points: TwoPoints | None = None
         self._picture: PictureCheck | None = None
@@ -813,13 +815,11 @@ class ErrorsExplorer(QWidget):
 
     def list_pingpong(self) -> None:
         """Adds a row for each ping-pong episode, from its first jump to its last."""
-        self.pingpong_episodes = {}
         if self.pingpong_speed.value() == 0:
             return
         for episode in find_pingpong(self.trajectories, self.pingpong_speed.value()):
             if not self.keep_error(episode.identity, episode.length):
                 continue
-            self.pingpong_episodes[episode.identity, episode.start] = episode
             self.table.insertRow(0)
             self.table.setItem(0, 0, CustomTableWidgetItem("Ping-pong"))
             self.table.setItem(0, 1, CustomTableWidgetItem(episode.identity))
@@ -1055,66 +1055,77 @@ class ErrorsExplorer(QWidget):
         progress.setMinimumDuration(500)
         return progress
 
-    def pingpong_to_missing(self) -> None:
-        """Sets as missing the wrong positions of every listed Ping-pong.
+    def frames_off_animals(
+        self, picture: PictureCheck, spans: list[tuple[int, int, int]], threshold: float
+    ) -> tuple[list[tuple[int, int, int]], int] | None:
+        """The part of the spans where the picture shows no animal.
 
-        While an identity is duplicated the trajectories hold whichever of its
-        positions came last, so it flips between its two blobs. The stays seen
-        in the trajectories are then only half of the story, and the picture is
-        not asked: the identity goes from both blobs, first jump to last.
+        Returns `(spans, unreadable frames)`, or None if the user cancelled.
         """
-        rows = self.rows_of("Ping-pong")
-        episodes = [
-            self.pingpong_episodes[identity, start] for identity, start, _ in rows
-        ]
-        if not episodes:
-            self.missing_summary.setText("No ping-pong in the list")
-            return
-        threshold = self.pingpong_speed.value()
-        picture = self.picture()
-
-        def has_animal(identity: int, first: int, last: int) -> bool:
-            assert picture is not None
-            return picture.identity_is_on_animal(
-                self.trajectories, identity, first, last
-            )
-
-        spans: list[tuple[int, int, int]] = []
-        n_by_picture = n_duplicated = 0
-        progress = self.progress_dialog("Looking at the picture...", len(episodes))
+        found: list[tuple[int, int, int]] = []
+        n_unreadable = 0
+        progress = self.progress_dialog("Looking at every frame...", len(spans))
         try:
-            for count, episode in enumerate(episodes):
+            for count, (identity, start, length) in enumerate(spans):
                 progress.setValue(count)
                 if progress.wasCanceled():
-                    self.missing_summary.setText("Cancelled, nothing was changed")
-                    return
-                duplicated = self.touches_duplicate(
-                    episode.identity, episode.start, episode.length
-                )
-                blank, by_picture = spans_to_blank(
-                    episode,
-                    self.trajectories,
-                    threshold,
-                    None if picture is None or duplicated else has_animal,
-                )
-                spans += blank
-                n_by_picture += by_picture
-                n_duplicated += duplicated
-        except (RuntimeError, ValueError, OSError, cv2.error) as exc:
-            self.missing_summary.setText(f"The video could not be read: {exc}")
-            return
+                    return None
+                path = self.trajectories[:, identity - 1]
+                stays = split_into_stays(path, start, start + length - 1, threshold)
+                empty, unreadable = picture.empty_frames(path, stays)
+                found += as_spans(identity, empty)
+                n_unreadable += unreadable
         finally:
             progress.close()
-        n_whole = len(episodes) - n_by_picture - n_duplicated
-        self.set_missing.emit(spans, f"Set {len(episodes)} ping-pong to miss ID")
+        return found, n_unreadable
+
+    def pingpong_to_missing(self) -> None:
+        """Removes the positions of every listed Ping-pong that are on no animal.
+
+        While an identity is duplicated the trajectories hold whichever of its
+        positions came last, so what looks like a ping-pong is a duplication:
+        it is left alone until that has been solved.
+        """
+        rows = self.rows_of("Ping-pong")
+        if not rows:
+            self.missing_summary.setText("No ping-pong in the list")
+            return
+        picture = self.picture()
+        if picture is None:
+            self.missing_summary.setText(
+                "Nothing was changed: there is no background to compare the"
+                ' picture with. Make one with "Setup background..."'
+            )
+            return
+        clean = [row for row in rows if not self.touches_duplicate(*row)]
+        try:
+            found = self.frames_off_animals(picture, clean, self.pingpong_speed.value())
+        except (ValueError, OSError, cv2.error) as exc:
+            self.missing_summary.setText(f"The video could not be read: {exc}")
+            return
+        if found is None:
+            self.missing_summary.setText("Cancelled, nothing was changed")
+            return
+        spans, n_unreadable = found
+        if spans:
+            self.set_missing.emit(spans, f"Set {len(clean)} ping-pong to miss ID")
         # The signal rebuilds the list, which clears the summary, so set it last.
+        n_left = len(self.rows_of("Ping-pong"))
         self.missing_summary.setText(
-            f"{len(episodes)} ping-pong: {n_by_picture} by the picture,"
-            f" {n_whole} whole, {n_duplicated} whole with a duplication;"
-            f" {sum(span[2] for span in spans)} frames set to miss ID"
-            f" ({picture.source if picture else 'no background'})."
-            " Ctrl+Z undoes them"
+            f"{len(clean)} ping-pong looked at in every frame:"
+            f" {sum(span[2] for span in spans)} positions on no animal set to"
+            f" miss ID ({picture.source}). {n_left} rows are left for you."
+            + self.left_out(len(rows) - len(clean), n_unreadable)
         )
+
+    @staticmethod
+    def left_out(n_duplicated: int, n_unreadable: int) -> str:
+        text = ""
+        if n_duplicated:
+            text += f" {n_duplicated} touch a duplicate: solve that first."
+        if n_unreadable:
+            text += f" {n_unreadable} frames could not be read and were kept."
+        return text
 
     def make_setup_background(self) -> None:
         """Builds the background of the setup from videos chosen by the user."""
@@ -1360,18 +1371,33 @@ class ErrorsExplorer(QWidget):
         for span in [span for span in spans if self.touches_duplicate(*span)]:
             spans.remove(span)
             n_duplicated += 1
+        n_jumps, n_unreadable, checked = len(spans), 0, "the picture was not checked"
+        picture = self.picture() if spans else None
+        if picture is not None:
+            checked = f"{picture.source}"
+            n_before = sum(length for _, _, length in spans)
+            try:
+                found = self.frames_off_animals(picture, spans, threshold)
+            except (ValueError, OSError, cv2.error) as exc:
+                self.missing_summary.setText(f"The video could not be read: {exc}")
+                return
+            if found is None:
+                self.missing_summary.setText("Cancelled, nothing was changed")
+                return
+            looked_at, (spans, n_unreadable) = spans, found
+            n_jumps = sum(
+                any(i == id_ and start <= s < start + length for i, s, _ in spans)
+                for id_, start, length in looked_at
+            )
+            n_kept = n_before - sum(length for _, _, length in spans)
+            checked += f"; {n_kept} frames were on an animal or already missing"
         if spans:
-            self.set_missing.emit(spans, f"Set {len(spans)} jumps to miss ID")
+            self.set_missing.emit(spans, f"Set {n_jumps} jumps to miss ID")
         # The signal rebuilds the list, which clears the summary, so set it last.
         n_frames = sum(length for _, _, length in spans)
         self.missing_summary.setText(
-            f"{len(spans)} jumps set to miss ID ({n_frames} frames)."
-            f" {len(unresolved)} jumps with no clear return were left for you."
-            + (
-                f" {n_duplicated} touch a duplicate: solve that first."
-                if n_duplicated
-                else ""
-            )
+            f"{n_jumps} jumps set to miss ID ({n_frames} frames; {checked}). {len(unresolved)} jumps with no clear return were"
+            " left for you." + self.left_out(n_duplicated, n_unreadable)
         )
 
     def touches_duplicate(self, identity: int, start: int, length: int) -> bool:
@@ -1384,12 +1410,47 @@ class ErrorsExplorer(QWidget):
         limit = self.max_duplication.value()
         listed = self.rows_of("Dupl")
         spans = [row for row in listed if row[2] > limit]
-        if spans:
-            self.set_missing.emit(spans, f"Set {len(spans)} duplicates to miss ID")
-        n_frames = sum(length for _, _, length in spans)
+        picture = self.picture() if spans else None
+        points: list[tuple[int, int, tuple[float, float]]] = []
+        n_kept = n_unreadable = 0
+        progress = self.progress_dialog("Looking at every frame...", len(spans))
+        try:
+            for count, (identity, start, length) in enumerate(spans):
+                progress.setValue(count)
+                if progress.wasCanceled():
+                    self.missing_summary.setText("Cancelled, nothing was changed")
+                    return
+                for frame in range(start, start + length):
+                    here = [
+                        tuple(centroid)
+                        for blob in self.list_of_blobs.blobs_in_video[frame]
+                        for id_, centroid in blob.final_ids_and_centroids
+                        if id_ == identity
+                    ]
+                    if picture is not None:
+                        try:
+                            empty = [p for p in here if picture.looks_empty(frame, *p)]
+                        except RuntimeError:
+                            n_unreadable += 1
+                            continue
+                        if len(empty) == len(here) - 1:
+                            here = empty
+                            n_kept += 1
+                    points += [(frame, identity, point) for point in here]
+        except (ValueError, OSError, cv2.error) as exc:
+            self.missing_summary.setText(f"The video could not be read: {exc}")
+            return
+        finally:
+            progress.close()
+        if points:
+            self.remove_points.emit(points, f"Set {len(spans)} duplicates to miss ID")
+        n_frames = len({point[:2] for point in points}) - n_kept
         self.missing_summary.setText(
-            f"{len(spans)} duplicates set to miss ID ({n_frames} frames)."
+            f"{len(spans)} duplicates: {n_frames} frames set to miss ID, {n_kept}"
+            " frames where only one position was on an animal, which was kept"
+            f" ({picture.source if picture else 'the picture was not checked'})."
             f" {len(listed) - len(spans)} of {limit} frames or less were left."
+            + self.left_out(0, n_unreadable)
         )
 
     def jump_speed_threshold(self) -> float | None:

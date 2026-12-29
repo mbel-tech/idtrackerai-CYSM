@@ -31,6 +31,14 @@ RADIUS_IN_BODY_LENGTHS = 0.25
 OTHERS_IN_BODY_LENGTHS = 0.5
 "What is closer than this to another identity is that animal, not a new one."
 FRAMES_PER_STAY = 3
+FAINT_DIFFERENCE = 20
+FAINT_TOLERANCE = 3
+"""Stricter limits, used before a position is removed: a faint animal in front
+of a net is less than `DIFFERENCE` away from it."""
+SEEN_TO_KEEP = 0.25
+"A stay is kept whole when the animal is seen in this part of its frames."
+SURROUNDINGS_IN_RADII = 1.4
+"Half side, in radii of the disk, of the square whose light is matched."
 
 
 def read_image(path: Path) -> np.ndarray | None:
@@ -148,6 +156,10 @@ class PictureCheck:
             )
         self.roi = None if roi is None else roi.astype(bool)
         self.level = self.brightness(background)
+        self.background = background.astype(np.int16)
+        kernel = np.ones((FAINT_TOLERANCE, FAINT_TOLERANCE), np.uint8)
+        self.faint_low = cv2.erode(background, kernel).astype(np.int16)
+        self.faint_high = cv2.dilate(background, kernel).astype(np.int16)
         self.radius = max(2, round(radius))
         self.others_radius = (
             radius * OTHERS_IN_BODY_LENGTHS / RADIUS_IN_BODY_LENGTHS
@@ -157,6 +169,7 @@ class PictureCheck:
         y, x = np.mgrid[-self.radius : self.radius + 1, -self.radius : self.radius + 1]
         self.disk = x**2 + y**2 <= self.radius**2
         self._cached: tuple[int, np.ndarray] | None = None
+        self._frame: tuple[int, np.ndarray] | None = None
 
     def brightness(self, image: np.ndarray) -> int:
         return int(np.median(image if self.roi is None else image[self.roi]))
@@ -212,6 +225,68 @@ class PictureCheck:
     ) -> bool:
         return self.fraction(frame_number, x, y, others) >= MIN_FRACTION
 
+    def looks_empty(self, frame_number: int, x: float, y: float) -> bool:
+        """Whether there is clearly no animal at `(x, y)`, not even a faint one.
+
+        Not the opposite of `has_animal`. This one is asked before a position is
+        removed, so every doubt counts as an animal: the limits are lower, the
+        light is matched both over the whole picture and around the position,
+        and an animal next to another identity still counts, because the two may
+        be swimming side by side.
+        """
+        if self._frame is None or self._frame[0] != frame_number:
+            image = self.read_frame(frame_number).astype(np.int16)
+            image += self.level - self.brightness(image)
+            self._frame = frame_number, image
+        image = self._frame[1]
+        height, width = image.shape
+        x, y = round(x), round(y)
+        side = round(SURROUNDINGS_IN_RADII * self.radius)
+        left, right = max(x - side, 0), min(x + side + 1, width)
+        top, bottom = max(y - side, 0), min(y + side + 1, height)
+        if left >= right or top >= bottom:
+            return True
+        around = np.s_[top:bottom, left:right]
+        rows, columns = np.ogrid[top:bottom, left:right]
+        disk = (columns - x) ** 2 + (rows - y) ** 2 <= self.radius**2
+        patch = image[around]
+        for light in (0, np.median(patch - self.background[around])):
+            dark = patch - light < self.faint_low[around] - FAINT_DIFFERENCE
+            bright = patch - light > self.faint_high[around] + FAINT_DIFFERENCE
+            if self.darker is None:
+                found = dark | bright
+            else:
+                found = dark if self.darker else bright
+            if (found & disk).sum() / self.disk.sum() >= MIN_FRACTION:
+                return False
+        return True
+
+    def empty_frames(
+        self, path: np.ndarray, stays: Iterable[tuple[int, int]]
+    ) -> tuple[list[int], int]:
+        """The frames in which an identity is on no animal: `(frames, unreadable)`.
+
+        `path` is the trajectory of the identity, `(frames, 2)`, and `stays` the
+        `(first frame, last frame)` it spent at each place. Every frame is
+        looked at. A faint animal is not seen in all of them, so a stay is kept
+        whole when the animal is seen in `SEEN_TO_KEEP` of its frames or more. A
+        frame that cannot be read counts as one with an animal.
+        """
+        empty: list[int] = []
+        n_unreadable = 0
+        for first, last in stays:
+            frames = [f for f in range(first, last + 1) if not np.isnan(path[f, 0])]
+            without = []
+            for frame in frames:
+                try:
+                    if self.looks_empty(frame, *path[frame]):
+                        without.append(frame)
+                except RuntimeError:
+                    n_unreadable += 1
+            if len(frames) - len(without) < SEEN_TO_KEEP * len(frames):
+                empty += without
+        return empty, n_unreadable
+
     def learn_side(self, positions: Iterable[tuple[int, float, float]]) -> None:
         """Sets `darker` from positions `(frame, x, y)` known to hold animals."""
         votes = 0
@@ -223,30 +298,6 @@ class PictureCheck:
             votes += 1 if dark > self.fraction(frame_number, x, y) else -1
             self._cached = None
         self.darker = None if votes == 0 else votes > 0
-
-    def identity_is_on_animal(
-        self, trajectories: np.ndarray, identity: int, first: int, last: int
-    ) -> bool:
-        """Whether an identity (from 1) is on an animal from `first` to `last`.
-
-        A few frames are looked at, not all. On a tie the animal is there: a
-        position is only called empty when the picture says so clearly.
-        """
-        path = trajectories[:, identity - 1]
-        frames = [
-            frame for frame in range(first, last + 1) if not np.isnan(path[frame, 0])
-        ]
-        if not frames:
-            return True
-        picked = {
-            frames[round(i)] for i in np.linspace(0, len(frames) - 1, FRAMES_PER_STAY)
-        }
-        others = np.delete(trajectories, identity - 1, axis=1)
-        seen = [
-            self.has_animal(frame, *path[frame], others[frame])
-            for frame in sorted(picked)
-        ]
-        return 2 * sum(seen) >= len(seen)
 
     def line_is_on_animal(
         self, frames: Sequence[int], line: np.ndarray, others: np.ndarray | None = None
