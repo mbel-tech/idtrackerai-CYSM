@@ -47,6 +47,7 @@ from idtrackerai.GUI_tools import (
 )
 from idtrackerai.utils import save_trajectories, track
 
+from .next_session import next_session_folder
 from .safe_files import (
     is_reachable,
     keep_local_copy,
@@ -585,6 +586,14 @@ class ValidationGUI(GUIBase):
         self.errorsExplorer.tools_changed.connect(self.show_interpolator)
         self.interpolator.enabled_changed.connect(self.show_interpolator)
         self.show_interpolator()
+        self.next_session_btn = QPushButton("Next session [Ctrl+N]")
+        self.next_session_btn.setToolTip(
+            "Open the session that comes next by name in the same folder."
+            " You are asked first if there are unsaved changes."
+        )
+        self.next_session_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.next_session_btn.clicked.connect(self.open_next_session)
+        left_splitter.addWidget(self.next_session_btn)
 
         current_frame_row = QHBoxLayout()
         current_frame_row.addStretch()
@@ -629,6 +638,13 @@ class ValidationGUI(GUIBase):
         open_action.setIcon(QIcon.fromTheme("document-open"))
         open_action.triggered.connect(self.open_file_dialog)
         session_menu.addAction(open_action)
+
+        self.next_session_action = QAction("Next session", self)
+        self.next_session_action.setShortcut("Ctrl+N")
+        self.next_session_action.setEnabled(False)
+        self.next_session_action.setIcon(QIcon.fromTheme("go-next"))
+        self.next_session_action.triggered.connect(self.open_next_session)
+        session_menu.addAction(self.next_session_action)
 
         self.reset_action = QAction("Reset session...", self)
         self.reset_action.setShortcut("Ctrl+R")
@@ -1294,6 +1310,23 @@ class ValidationGUI(GUIBase):
         if answer is QMessageBox.StandardButton.Open:
             self.open_file_dialog()
 
+    def open_next_session(self) -> None:
+        """Opens the session after this one, by name, in the same folder."""
+        folder = self.session.session_folder
+        try:
+            following = next_session_folder(folder)
+        except OSError:
+            self.light_popup.warning(
+                "Folder not found", f"{folder.parent} cannot be reached"
+            )
+            return
+        if following is None:
+            self.light_popup.info(
+                "Last session", f"No session comes after {folder.name} in its folder"
+            )
+            return
+        self.open_session(following)
+
     def open_session(self, session: Session | Path | str | None) -> None:
         if not session:
             return
@@ -1315,7 +1348,6 @@ class ValidationGUI(GUIBase):
             session = open_session(self, self.settings, session)
             if session is None:
                 return
-        self.session = session
 
         if (
             hasattr(session, "timers")
@@ -1372,7 +1404,8 @@ class ValidationGUI(GUIBase):
                 self, "Loading session error", "List of blobs not found"
             )
             return
-        session = self.session
+        # Only now, because the corrections in memory were of the previous one
+        session = self.session = loading_thread.session
 
         self.blobs_path = loading_thread.loaded_from
         self.undo_manager.clear()
@@ -1466,6 +1499,7 @@ class ValidationGUI(GUIBase):
 
         self.save_action.setEnabled(True)
         self.reset_action.setEnabled(True)
+        self.next_session_action.setEnabled(True)
 
         self.reset_session_dialog = ResetSessionDialog(self, session.number_of_frames)
 
