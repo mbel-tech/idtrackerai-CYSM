@@ -152,6 +152,7 @@ Application options are listed here. None has an effect on the data being valida
 - **Session**
 
   - **Open session**: open a session by browsing the desired session folder.
+  - **Next session**: open the session that comes next by name in the same folder. There is also a button under the list of errors.
   - **Reset session...**: reset all user made corrections in a specified time range or in the entire session.
   - **Save session**: save the current session as well as generating the corresponding validated trajectories file.
 
@@ -260,6 +261,8 @@ Validator shortcuts
       - Quit the app
     * - :kbd:`Ctrl` + :kbd:`O`
       - Open session
+    * - :kbd:`Ctrl` + :kbd:`N`
+      - Open the next session of the same folder
     * - :kbd:`Ctrl` + :kbd:`S`
       - Save trajectories
     * - :kbd:`Alt` + :kbd:`L`

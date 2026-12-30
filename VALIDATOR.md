@@ -76,6 +76,17 @@ nothing unsaved.
 Note that a save — automatic or not — also recomputes and rewrites the
 trajectory files. On a long session that is not instant.
 
+## Next session
+
+**Next session [Ctrl+N]**, under the list of errors and in the Session menu,
+opens the session that comes next by name in the same folder. Numbers count as
+numbers, so `session_trial3` comes before `session_trial15`. Folders without a
+`session.json` are skipped. Unsaved changes are asked about first, as when
+opening any other session. After the last session it only says so.
+
+A session that cannot be loaded no longer replaces the open one: before, its
+folder was already set while the corrections in memory were of the previous one.
+
 ## Undo
 
 **Ctrl+Z reverses the last edit.** A propagated identity change that went the

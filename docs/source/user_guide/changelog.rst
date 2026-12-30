@@ -35,6 +35,7 @@ and not present in upstream idtracker.ai. They are described at length in
 Validator changes
 -----------------
 
+- ``Next session`` opens the session that comes next by name in the same folder.
 - A drive that disconnects no longer costs work: the Validator saves in the home
   folder at once and in the session when the drive is back, never leaves a file
   half written, and waits for the trajectory files before it closes a session.
