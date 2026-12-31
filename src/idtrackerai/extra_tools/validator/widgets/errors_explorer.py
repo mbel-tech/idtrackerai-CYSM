@@ -1,5 +1,4 @@
 import logging
-import warnings
 
 import cv2
 import numpy as np
@@ -36,6 +35,7 @@ from idtrackerai.GUI_tools import get_icon, key_event_modifier
 
 from .cleanup import as_spans, away_spans, split_into_stays
 from .gaps import find_gap_anchors, gap_is_unambiguous, interpolate_gap
+from .jumps import find_jumps
 from .picture_check import (
     RADIUS_IN_BODY_LENGTHS,
     TANK_BACKGROUND,
@@ -49,6 +49,8 @@ from .swaps import find_swaps
 from .two_points import IDS, Case, Run, TwoPoints
 
 FLAG_COLUMN = 4
+JUMP_PERCENT = 60
+"Default jump threshold, in percent of the body length."
 PARTNER_ROLE = Qt.ItemDataRole.UserRole + 1
 RUN_ROLE = Qt.ItemDataRole.UserRole + 2
 TWO_POINTS = "2 points"
@@ -186,10 +188,11 @@ class ErrorsExplorer(QWidget):
         self.jumps_th_label = QToggleSwitch("Threshold")
         self.jumps_th_label.setChecked(True)
         self.jumps_th = QSpinBox()
-        self.jumps_th.setValue(10)
+        self.jumps_th.setRange(0, 500)
+        self.jumps_th.setSingleStep(5)
+        self.jumps_th.setValue(JUMP_PERCENT)
         self.jumps_th.setSpecialValueText("disabled")
-        self.jumps_th.setSuffix(" std")
-        self.jumps_th.setPrefix("avg + ")
+        self.jumps_th.setSuffix(" % of body length")
         self.jumps_th.valueChanged.connect(self.update_list_of_errors)
         self.reset_jumps = QToolButton()
         self.reset_jumps.setText("Reset")
@@ -1454,26 +1457,30 @@ class ErrorsExplorer(QWidget):
         )
 
     def jump_speed_threshold(self) -> float | None:
-        """Pixels per frame above which a step is a Jump. None when disabled."""
-        th = self.jumps_th.value()
-        if th == 0 or not self.jumps_th_label.isChecked():
+        """Pixels a step can be longer than the swimming of the animal explains.
+
+        None when disabled. It is a share of the body length, so it does not
+        move while the errors are being corrected. Sessions that do not know
+        the body length fall back on the spread of the speeds.
+        """
+        percent = self.jumps_th.value()
+        if percent == 0 or not self.jumps_th_label.isChecked():
             return None
+        body_length = getattr(self.session, "median_body_length", None)
+        if body_length:
+            return percent / 100 * float(body_length)
         speed = np.sqrt((np.diff(self.trajectories, axis=0) ** 2).sum(-1))
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error")
-            try:
-                mean, std = np.nanmean(speed), np.nanstd(speed)
-            except RuntimeWarning:
-                return None
-        return float(mean + th * float(std))
+        if np.isnan(speed).all():
+            return None
+        spread = float(np.nanmean(speed) + 10 * np.nanstd(speed))
+        return percent / JUMP_PERCENT * spread
 
     def get_impossible_jumps(self):
         threshold = self.jump_speed_threshold()
         if threshold is None:
             return []
-        speed = np.sqrt((np.diff(self.trajectories, axis=0) ** 2).sum(-1))
-        too_fast = (speed > threshold) & self.non_accepted_jumps
-        out = get_list_of_Trues_for_id(too_fast)
+        is_jump = find_jumps(self.trajectories, threshold) & self.non_accepted_jumps
+        out = get_list_of_Trues_for_id(is_jump)
         for _id, start, _length in out:
             start += 1
         return out
